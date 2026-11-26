@@ -13,7 +13,7 @@
  * `{ name, arguments, agent: { session: { header: { id, cwd } } } }`.
  *
  * Run from anywhere; paths resolve against this script's own location:
- *   node scripts/host-half.test.mjs
+ *   node test/host-half.mjs
  */
 import assert from 'node:assert/strict'
 

@@ -12,7 +12,7 @@
  *   3. stale link spec — the 'link:' specifier and the lockfile still name the
  *                        OLD absolute path even though the link itself resolves
  *
- * Run from anywhere:  node scripts/check-install.test.mjs
+ * Run from anywhere:  node test/check-install.test.mjs
  */
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

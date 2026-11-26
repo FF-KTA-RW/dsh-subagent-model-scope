@@ -20,7 +20,7 @@
  *
  * Run from anywhere:  node scripts/check-install.mjs
  * Exit code 0 = healthy, 1 = broken (details land in check-install.result.txt).
- * scripts/check-install.test.mjs drives it through DSH_PROFILE_DIR with a
+ * test/check-install.test.mjs drives it through DSH_PROFILE_DIR with a
  * throwaway profile (and DSH_CHECK_RESULT to redirect the report), so the
  * canary never inspects this machine's profile.
  */
