@@ -1,0 +1,60 @@
+{
+  "name": "dsh-subagent-model-scope",
+  "version": "0.1.0",
+  "description": "Per-workspace and per-session allow-lists for DSH subagent model selection, applied immediately to existing sessions.",
+  "type": "module",
+  "license": "MIT",
+  "author": "",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FF-KTA-RW/dsh-subagent-model-scope.git"
+  },
+  "bugs": {
+    "url": "https://github.com/FF-KTA-RW/dsh-subagent-model-scope/issues"
+  },
+  "homepage": "https://github.com/FF-KTA-RW/dsh-subagent-model-scope#readme",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "subagent",
+    "model-selection",
+    "allow-list"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "index.js",
+    "takeover.js",
+    "inline-helpers.js",
+    "scope-policy.js",
+    "archive-sweep.js",
+    "client.js",
+    "cordis.patch.yml",
+    "scripts/check-install.mjs",
+    "README.en.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --check index.js && node --check takeover.js && node --check inline-helpers.js && node --check scope-policy.js && node --check archive-sweep.js && node --check client.js && node test/scope-policy.test.mjs && node test/archive-sweep.test.mjs && node test/host-half.mjs && node test/check-install.test.mjs",
+    "check-install": "node scripts/check-install.mjs"
+  }
+}

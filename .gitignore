@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Verification output produced by the test suites
+host-half.result.txt
+check-install.result.txt
+
+# Packed artifacts
+*.tgz
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
