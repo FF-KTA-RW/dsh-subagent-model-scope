@@ -31,5 +31,7 @@ jobs:
         run: node test/archive-sweep.test.mjs
       - name: integration tests (host-half)
         run: node test/host-half.mjs
+      - name: inheritance tests (live DSH settings)
+        run: node test/inherit.test.mjs
       - name: install-resolution canary
         run: node test/check-install.test.mjs

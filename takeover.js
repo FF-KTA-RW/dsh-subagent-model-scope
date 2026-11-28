@@ -95,6 +95,7 @@ function assertNonEmptyText(value, field) {
 function scopeLabel(policy) {
   if (policy?.source === 'session') return `本会话（${policy.key}）`
   if (policy?.source === 'workspace') return `本工作区（${policy.key}）`
+  if (policy?.source === 'upstream') return 'DSH 设置'
   return '本会话'
 }
 
@@ -329,10 +330,22 @@ export function createDelegationTool(ctx, options) {
       }
       const modelSelectionPolicy = scoped === undefined
         ? (() => {
+          // No scope and no reachable DSH settings row: keep upstream's frozen
+          // Session policy, exactly as before.
           const frozen = frozenPolicyFor(parent.session)
           return frozen === undefined ? undefined : { routes: frozen }
         })()
-        : { routes: scoped.routes }
+        : scoped.selectionEnabled === false
+          // The live DSH settings have model selection switched off, so a child
+          // may only run on the parent's own route.
+          ? {
+            routes: parentOptions.provider === undefined || parentOptions.model === undefined
+              ? []
+              : [{ provider: parentOptions.provider, model: parentOptions.model }],
+            source: scoped.source,
+            key: scoped.key,
+          }
+          : { routes: scoped.routes, source: scoped.source, key: scoped.key }
 
       const requiresRoutePreflight = hasDelegationModelRequest(modelRequest)
         || hasConfiguredLlmSelection(config.agentOptions)
@@ -412,6 +425,18 @@ export function createDiscoveryTool(ctx, options) {
     const scoped = policyFor(agent)
     if (scoped !== undefined) {
       if (scoped.disabled === true) return { routes: [], selectionEnabled: true, disabled: scoped }
+      if (scoped.selectionEnabled === false) {
+        // Model selection is switched off in the live DSH settings: advertise the
+        // parent route only, and say that explicit selection is unavailable.
+        const parentOptions = parentAgentOptionsForDelegation(agent)
+        if (parentOptions?.provider === undefined || parentOptions?.model === undefined) {
+          throw new Error('cannot discover child LLM routes without a parent provider and model')
+        }
+        return {
+          routes: [{ provider: parentOptions.provider, model: parentOptions.model }],
+          selectionEnabled: false,
+        }
+      }
       return { routes: scoped.routes, selectionEnabled: true }
     }
     const frozen = frozenPolicyFor(agent.session)

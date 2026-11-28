@@ -11,7 +11,7 @@ By default DSH writes a session's subagent model allow-list into the session log
 ## Features
 
 - **Immediate effect**: a config change applies on the next delegation — no DSH restart, no new session.
-- **Two scopes**: exactly one layer is in effect at a time — session beats workspace; an unconfigured layer inherits the layer above it, and when neither is configured DSH's own settings apply unchanged.
+- **Two scopes**: exactly one layer is in effect at a time — session beats workspace; an unconfigured layer inherits the layer above it, and when neither is configured the **live DSH settings** apply (changing them takes effect at once, no new session needed).
 - **Three states**: an allow-list / inherit from the layer above / disabled (that scope may not delegate at all).
 
 ## Usage
@@ -70,7 +70,9 @@ Both fields are `.volatile()`, so writing them into the profile's `cordis.patch.
 | `[]` or absent | This layer is unconfigured and inherits the layer above |
 | `{ disabled: true }` | No delegation from that scope (`subagent`, `subagent_fork`, `workflow`) |
 
-Effective order: **session > workspace > DSH settings**; an unconfigured layer inherits the one above, and an empty array means "this layer is unconfigured".
+Effective order: **session > workspace > DSH settings (live)**; an unconfigured layer inherits the one above, and an empty array means "this layer is unconfigured".
+
+> "Inherit the DSH settings" reads the values on the settings page as they are right now, not the snapshot taken when the session was created: models added there become usable immediately and removed ones stop working immediately. If model selection is switched off in DSH, only the parent session's own model may be used.
 
 ## Environment variables
 

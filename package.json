@@ -56,7 +56,7 @@
     }
   },
   "scripts": {
-    "test": "node --check index.js && node --check takeover.js && node --check inline-helpers.js && node --check scope-policy.js && node --check archive-sweep.js && node --check client.js && node test/scope-policy.test.mjs && node test/archive-sweep.test.mjs && node test/host-half.mjs && node test/check-install.test.mjs",
+    "test": "node --check index.js && node --check takeover.js && node --check inline-helpers.js && node --check scope-policy.js && node --check archive-sweep.js && node --check client.js && node test/scope-policy.test.mjs && node test/archive-sweep.test.mjs && node test/host-half.mjs && node test/inherit.test.mjs && node test/check-install.test.mjs",
     "check-install": "node scripts/check-install.mjs"
   }
 }

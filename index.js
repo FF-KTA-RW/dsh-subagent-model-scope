@@ -285,16 +285,24 @@ function findConfigEntry(ctx, id, moduleName) {
  * The ceiling comes from `subagent-model-selection-settings`, read through
  * `configEditor.entries()` so this plugin sees the same live Volatile cells the
  * service reads — not a snapshot cached at load time.
+ *
+ * `found` distinguishes the two ways a caller can see "nothing selected": the
+ * settings row exists and model selection is switched off (`found: true,
+ * enabled: false`), versus the row is not reachable at all (`found: false`, e.g. a
+ * preset composition hides it). The first is a live decision; the second is
+ * missing information and must never be read as "deny everything".
  * @param {any} ctx
- * @returns {{ enabled: boolean, routes: Array<{ provider: string, model: string }> }}
+ * @returns {{ found: boolean, enabled: boolean, routes: Array<{ provider: string, model: string }> }}
  */
-function readUpstream(ctx) {
+export function readUpstreamSnapshot(ctx) {
   const entry = findConfigEntry(ctx, UPSTREAM_SETTINGS_ENTRY, UPSTREAM_SETTINGS_MODULE)
-  if (entry === undefined) return { enabled: false, routes: [] }
+  if (entry === undefined) return { found: false, enabled: false, routes: [] }
   const config = entry.options?.config
-  const enabled = readCell(config?.enabled, false) === true
-  const routes = normalizeRoutes(readCell(config?.allowedModels, []))
-  return { enabled, routes }
+  return {
+    found: true,
+    enabled: readCell(config?.enabled, false) === true,
+    routes: normalizeRoutes(readCell(config?.allowedModels, [])),
+  }
 }
 
 /**
@@ -381,19 +389,22 @@ function frozenPolicy(session) {
 }
 
 /**
- * Effective allow-list for one Agent, already intersected with the live upstream
- * ceiling.
+ * Effective allow-list for one Agent.
  *
- * Four outcomes:
- * - `undefined` — this Agent's scope is unconfigured, so upstream's frozen
- *   Session policy stays authoritative and behaviour is byte-for-byte upstream.
+ * Outcomes:
+ * - `undefined` — no scope is configured **and** the DSH settings row is not
+ *   reachable. The caller then keeps upstream's frozen Session policy, because
+ *   missing settings must not be mistaken for "deny everything".
+ * - `{ source: 'upstream' }` — no scope is configured, so the live DSH settings
+ *   decide: their current allow-list, or `selectionEnabled: false` when model
+ *   selection is switched off there. This is what makes "inherit" follow the
+ *   settings page instead of the list frozen into the Session at creation.
  * - `{ disabled: true }` — the scope explicitly forbids delegation; the caller
  *   must refuse before any route check.
- * - an empty `routes` — the scope is configured but nothing survives the
- *   intersection (e.g. every allowed model was removed from the upstream
- *   settings). `requestedAgentOptions` then rejects every explicit route and the
- *   child inherits the parent route, which is the narrowest possible outcome.
- * - a non-empty `routes` — the explicit allow-list.
+ * - otherwise the scope's own list, intersected with the live upstream ceiling.
+ *   An empty `routes` means the scope is configured but nothing survives that
+ *   intersection; `requestedAgentOptions` then rejects every explicit route and
+ *   the child inherits the parent route.
  * @param {any} ctx
  * @param {any} config
  * @param {object} session
@@ -403,22 +414,38 @@ function frozenPolicy(session) {
  *   source: string,
  *   key: string,
  *   disabled: boolean,
+ *   selectionEnabled: boolean,
  * } | undefined}
  */
-function policyForScope(ctx, config, session, cwd) {
+export function policyForScope(ctx, config, session, cwd) {
   const settings = readSettings(config)
   const resolved = resolveScopeRoutes(settings, {
     sessionId: typeof session?.header?.id === 'string' ? session.header.id : undefined,
     workspaceId: workspaceIdFor(ctx, cwd ?? session?.header?.cwd),
   })
-  if (resolved.routes === undefined) return undefined
-  if (resolved.disabled) {
-    return { routes: [], source: resolved.source, key: resolved.key, disabled: true }
+  const upstream = readUpstreamSnapshot(ctx)
+
+  if (resolved.routes === undefined) {
+    // Nothing configured here: follow the settings page as it is right now.
+    // With the row unreachable, report "no opinion" and let the caller fall back
+    // to upstream's frozen policy rather than treating it as an empty list.
+    if (!upstream.found) return undefined
+    return {
+      routes: upstream.enabled ? upstream.routes : [],
+      source: 'upstream',
+      key: UPSTREAM_SETTINGS_ENTRY,
+      disabled: false,
+      selectionEnabled: upstream.enabled,
+    }
   }
-  const upstream = readUpstream(ctx)
+
+  if (resolved.disabled) {
+    return { routes: [], source: resolved.source, key: resolved.key, disabled: true, selectionEnabled: true }
+  }
+
   const ceiling = new Set(upstream.routes.map(route => `${route.provider}\u0000${route.model}`))
   const routes = resolved.routes.filter(route => ceiling.has(`${route.provider}\u0000${route.model}`))
-  return { routes, source: resolved.source, key: resolved.key, disabled: false }
+  return { routes, source: resolved.source, key: resolved.key, disabled: false, selectionEnabled: true }
 }
 
 /**
