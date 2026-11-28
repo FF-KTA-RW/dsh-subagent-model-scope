@@ -2,24 +2,27 @@
 
 **简体中文** | [English](./README.en.md)
 
-**[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件：按工作区 / 按会话收窄子代理可用的模型，对已有会话即时生效。**
+**[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件：按工作区 / 按会话配置子代理可用模型，对已有会话即时生效。**
 
-DSH 在会话创建时把子代理的模型白名单一次性写进会话日志，之后只认第一条记录。结果是：**已经开着的会话，改不了它能用的子代理模型**，只能新开会话。这个插件在委派工具的调用路径上加了一道按作用域求值的闸门，让已存在的会话也能立刻按新的白名单收窄。
+DSH 默认在会话创建时将子代理模型白名单写入会话日志并锁定，**已存在的会话无法变更子代理模型调用范围，只能新开会话。**本插件在委派工具的调用路径上增加了一道按作用域求值的闸门，**允许用户以工作区/会话的颗粒度配置子代理模型白名单，且对已存在的会话也能立即生效。**
 
-> 它只能**收窄**，不能放宽。DSH 自身的 `subagent-model-selection-settings` 仍是上限，插件在其结果上再做一次交集。
+> 插件仍以 DSH 本身的 **"插件 → 子智能体 → 模型选择" 为子代理模型清单的上限**，接受 DSH 配置为总控。
 
 ## 特性
 
-- **即时生效**：改完设置，下一个委派调用就按新规则走，不重启、不新开会话。
-- **两级作用域**：会话级优先于工作区级，工作区级优先于「未配置」。
-- **三态**：配置白名单 / 继承上级 / 禁用（该作用域不能发起任何委派）。
-- **只能收窄**：与上游白名单求交集，永不越过 DSH 自身允许的模型集合。
-- **设置页**：左侧工作区 → 会话树，右侧勾选模型；模型显示名优先取模型目录里的 `name`。
+- **即时生效**：配置修改后即刻生效，下一轮对话即可使用新规则，不需要重启 DSH 、新开会话。
+- **两级作用域**：同一时刻只有一层配置起作用——会话级优先于工作区级，该层没配置就继承上一层，两层都没配置则完全按 DSH 自身设置执行。
+- **三种状态**：配置白名单 / 继承上级 / 禁用（该作用域不能发起任何委派）。
+
+## 使用方法
+- **启用插件**：在 "插件" 中启用本插件：dsh-subagent-model-scope
+- **配置子代理清单**：进入 设置 → 子代理模型，选中需要配置的工作区，或展开工作区后选中需要配置的会话，在右侧勾选当前工作区/会话允许使用的子代理模型，点击保存。
+- **三种状态**：插件默认继承上一级配置，勾选模型并保存后仅将选中的模型纳入白名单，点击 "继承" 按钮即可继承上一级的配置，点击 "禁用" 将禁用当前工作区/会话的子代理委派。
 
 ## 安装
 
 ```sh
-dsh plugin --profile <你的 profile> add dsh-subagent-model-scope
+dsh plugin --profile <profile> add dsh-subagent-model-scope
 ```
 
 也可以从本地目录安装（开发用）：
@@ -28,7 +31,7 @@ dsh plugin --profile <你的 profile> add dsh-subagent-model-scope
 dsh plugin --profile <profile> add link:/absolute/path/to/dsh-subagent-model-scope
 ```
 
-装好后**重启一次 DeepSeek Harness**，然后到 设置 → 子代理模型（或插件注册的设置分区）里配置。
+装好后 **重启 DeepSeek Harness** 即可生效。
 
 ### 从源码开发
 
@@ -51,8 +54,8 @@ node scripts/check-install.mjs # 检查这个包能不能被 dsh 正常装载
   config:
     workspaces:
       <workspace-id>:
-        - provider: commandcode
-          model: deepseek/deepseek-v4-pro
+        - provider: <provider-id>
+          model: <vendor/model-id>
       <another-workspace-id>: []          # 空数组 = 继承，不是「全禁」
     sessions:
       <session-id>: { disabled: true }    # 该会话不能发起任何委派
@@ -64,7 +67,7 @@ node scripts/check-install.mjs # 检查这个包能不能被 dsh 正常装载
 | `[]` 或不写 | 该层未配置，继承上一级 |
 | `{ disabled: true }` | 该作用域禁止任何委派（含 `subagent` / `subagent_fork` / `workflow`） |
 
-作用域优先顺序：**会话 > 工作区 > 未配置**。空数组等于「继承」这一点是刻意的——否则「清空选择」和「禁止一切」在存储上无法区分。
+作用域生效顺序：**会话 > 工作区 > DSH 设置**；某层没配置就继承上一层，空数组等于「该层未配置」。
 
 ## 环境变量
 
@@ -78,18 +81,18 @@ node scripts/check-install.mjs # 检查这个包能不能被 dsh 正常装载
 ## 工作原理（简述）
 
 1. **Host 半侧**在根 context 上注册一个 `tools.guard()`。每次工具调用前，guard 用会话 id / cwd 反查作用域配置，命中且越界就返回拒绝理由。
-2. **接管同名工具**：guard 只能否决，不能放宽；要让会话选到上游后来才允许的模型，必须在 `agent.ctx` 注册同名 `subagent` / `list_subagent_models`，把冻结的策略换成实时策略。
+2. **接管同名工具**：已有会话的模型白名单在创建时就已冻结在会话日志，而 guard 只能否决、不能放宽。为此插件在 `agent.ctx` 注册同名的 `subagent` / `list_subagent_models`，把冻结的策略换成按实时配置求值的策略——这样才能让已存在的会话用上新清单（前提是这些模型已在「插件 → 子智能体 → 模型选择」里放行，那是天花板）。
 3. **Client 半侧**是设置分区，所有写入走 `configForms`，写入的正是插件自己的 namespace。
 
-诊断日志默认写到 `~/.dsh/subagent-model-scope.log`，每行以 UTC 时间戳开头；排障时先看它。
+诊断日志默认写到 `~/.dsh/subagent-model-scope.log`，每行以 UTC 时间戳开头，排障时先看它。
 
 ## 已知限制
 
-- `@deepseek-ai/schemastery` 由宿主提供。**在普通 node 里直接跑 `node test/host-half.mjs` 时它解析不到，插件会导出 `Config = undefined`**——设置页因此不存在，但 guard 与工具接管仍然生效。在真实 Host 里它总是可解析，这条只是让单测能在任意环境跑。
+- `@deepseek-ai/schemastery` 由 DSH 提供（不在本包依赖里）。**直接用普通 Node 跑 `npm test` 时它解析不到，插件会导出 `Config = undefined`**——设置页读不到配置、无法保存，但 guard 与工具接管不受影响。这是测试环境的行为，装进 DSH 后不会出现。
 - 会话被**取消归档**后，其配置已在归档时清理，需要重新配置。
-- 判定「已有会话的允许集合」依赖 DSH 上游的事件格式；上游大版本变更后需要复核。
+- 判定「已有会话的允许集合」依赖 DSH 上游的事件格式，DSH 大版本变更后需要复核。
 - 插件在 Host 侧接管了同名工具与两段 system prompt，DSH 上游改动这两处时需要同步更新。
 
 ## 许可
 
-[MIT](./LICENSE)
+[MIT](./LICENSE)。上游派生代码的版权声明见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。

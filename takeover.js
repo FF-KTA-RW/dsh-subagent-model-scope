@@ -435,8 +435,8 @@ export function createDiscoveryTool(ctx, options) {
    * removes the single most common misreading of this listing.
    */
   const howToDelegate = '`provider` and `model` are two separate arguments to `subagent`; pass the model id exactly as'
-    + ' listed here, without the provider. For example: `subagent({ provider: "commandcode",'
-    + ' model: "google/gemini-3.8-flash", description: "...", prompt: "..." })`.'
+    + ' listed here, without the provider. For example: `subagent({ provider: "example-provider",'
+    + ' model: "vendor/model-id", description: "...", prompt: "..." })`.'
 
   /** One model, as `modelId — name`, never with a `provider/` prefix. */
   const modelLine = (model) => `${model.id} — ${model.name}`

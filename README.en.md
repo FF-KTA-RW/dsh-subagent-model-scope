@@ -1,25 +1,29 @@
 # dsh-subagent-model-scope
 
-[简体中文](./README.md) | **English**
+**简体中文** | [English](./README.en.md)
 
-**A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin that narrows the models a delegated subagent may use — per workspace and per session — and applies the change to sessions that are already running.**
+**[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin: configure the models a subagent may use, per workspace and per session — and have it apply to sessions that already exist.**
 
-DSH records a session's subagent model allow-list once, at creation, and only ever honours that first record. An existing session therefore keeps the allow-list it was born with, and the only way to change it is to start a new session. This plugin evaluates a per-session / per-workspace limit on every delegation call instead, so a live session picks up the narrower list immediately.
+By default DSH writes a session's subagent model allow-list into the session log when the session is created and locks it there. **An existing session cannot change which models its subagents may call; only a new session can.** This plugin adds a gate that is evaluated per delegation call, so **the allow-list can be configured per workspace / per session and still apply immediately to sessions that already exist.**
 
-> It can only **narrow**. DSH's own `subagent-model-selection-settings` stays the upper bound, and this plugin intersects with it.
+> The plugin still treats DSH's own **Plugins → Subagents → Model selection** as the upper bound of the subagent model list, and leaves DSH in overall control.
 
 ## Features
 
-- **Immediate effect**: the next delegation follows the new rule — no restart, no new session.
-- **Two scopes**: session beats workspace, workspace beats "unconfigured".
-- **Three states**: an allow-list, inherit from the parent scope, or disable delegation in that scope.
-- **Never widens**: always intersected with what DSH already allows.
-- **Settings page**: workspace → session tree on the left, model checkboxes on the right; model display names come from the model catalog when available.
+- **Immediate effect**: a config change applies on the next delegation — no DSH restart, no new session.
+- **Two scopes**: exactly one layer is in effect at a time — session beats workspace; an unconfigured layer inherits the layer above it, and when neither is configured DSH's own settings apply unchanged.
+- **Three states**: an allow-list / inherit from the layer above / disabled (that scope may not delegate at all).
+
+## Usage
+
+- **Enable the plugin**: turn on `dsh-subagent-model-scope` under Plugins.
+- **Configure the allow-list**: open Settings → Subagent models, select a workspace (or expand it and select a session), tick the models that workspace / session may use, then save.
+- **Three states**: a scope inherits the layer above by default. Ticking models and saving narrows it to exactly those models; **Inherit** hands control back to the layer above; **Disable** blocks all delegation from that workspace / session.
 
 ## Install
 
 ```sh
-dsh plugin --profile <your profile> add dsh-subagent-model-scope
+dsh plugin --profile <profile> add dsh-subagent-model-scope
 ```
 
 Or install a local checkout while developing:
@@ -28,7 +32,7 @@ Or install a local checkout while developing:
 dsh plugin --profile <profile> add link:/absolute/path/to/dsh-subagent-model-scope
 ```
 
-Restart DeepSeek Harness once after installing, then configure it under Settings → Subagent models.
+**Restart DeepSeek Harness** after installing.
 
 ### Working on the source
 
@@ -51,8 +55,8 @@ Both fields are `.volatile()`, so writing them into the profile's `cordis.patch.
   config:
     workspaces:
       <workspace-id>:
-        - provider: commandcode
-          model: deepseek/deepseek-v4-pro
+        - provider: <provider-id>
+          model: <vendor/model-id>
       <another-workspace-id>: []          # an empty list inherits; it is NOT "deny all"
     sessions:
       <session-id>: { disabled: true }    # this session may not delegate at all
@@ -60,11 +64,11 @@ Both fields are `.volatile()`, so writing them into the profile's `cordis.patch.
 
 | Value | Meaning |
 |---|---|
-| `[{ provider, model }, ...]` | The allow-list for that scope (still intersected with the upper bound) |
-| `[]` or absent | That level is unconfigured and inherits from its parent |
-| `{ disabled: true }` | No delegation at all from that scope (`subagent`, `subagent_fork`, `workflow`) |
+| `[{ provider, model }, ...]` | The allow-list for that scope (still intersected with the DSH upper bound) |
+| `[]` or absent | This layer is unconfigured and inherits the layer above |
+| `{ disabled: true }` | No delegation from that scope (`subagent`, `subagent_fork`, `workflow`) |
 
-Precedence: **session > workspace > unconfigured**. An empty list meaning "inherit" is deliberate — otherwise "clear the selection" and "deny everything" would be indistinguishable on disk.
+Effective order: **session > workspace > DSH settings**; an unconfigured layer inherits the one above, and an empty array means "this layer is unconfigured".
 
 ## Environment variables
 
@@ -77,19 +81,19 @@ Precedence: **session > workspace > unconfigured**. An empty list meaning "inher
 
 ## How it works
 
-1. The **Host half** registers one `tools.guard()` on the root context. Before every tool call the guard resolves the scope from the session id / cwd and returns a denial reason when the requested route is outside the allow-list.
-2. **It also takes over the tools themselves.** A guard can only deny, never widen; to let a session use a model that upstream allowed only later, the plugin registers same-named `subagent` / `list_subagent_models` in `agent.ctx` and swaps the frozen policy for the live one.
-3. The **client half** is a settings section; every write goes through `configForms` into the plugin's own namespace.
+1. The **Host half** registers a `tools.guard()` on the root context. Before every tool call the guard resolves the scope from the session id / cwd: an unconfigured scope is left alone, and a configured one returns a denial reason when the requested route falls outside its allow-list.
+2. **It also takes over the tools themselves.** An existing session's allow-list was frozen into its session log at creation, and a guard can only deny — never widen. The plugin therefore registers same-named `subagent` / `list_subagent_models` in `agent.ctx`, replacing the frozen policy with one evaluated from live config. That is what lets an existing session pick up a new list, provided those models are already allowed under **Plugins → Subagents → Model selection**, which stays the ceiling.
+3. The **Client half** is a settings section; every write goes through `configForms` into the plugin's own namespace.
 
 Diagnostics go to `~/.dsh/subagent-model-scope.log`, one line per event with a UTC timestamp. Read it first when something looks wrong.
 
 ## Known limitations
 
-- `@deepseek-ai/schemastery` is supplied by the host. Running `node test/host-half.mjs` outside the Host cannot resolve it, so the plugin exports `Config = undefined` — the settings page disappears, but the guard and the tool takeover still work. Inside a real Host it always resolves; this only exists so the suite runs anywhere.
+- `@deepseek-ai/schemastery` ships with DSH rather than as a dependency of this package. Running `npm test` with a plain Node cannot resolve it, so the plugin exports `Config = undefined`: the settings page cannot read or save config, while the guard and the tool takeover are unaffected. This is a test-environment behaviour; it does not happen inside DSH.
 - A session that is **unarchived** has already had its config cleared at archive time and must be configured again.
-- Deciding an existing session's allow-list depends on DSH's upstream event shape; re-check it after a major upstream change.
+- Deciding an existing session's allow-list depends on DSH's upstream event shape; re-check it after a major DSH change.
 - The plugin shadows two tools and two system-prompt sections, so upstream changes to either need a matching update here.
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](./LICENSE). See [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md) for the upstream MIT notices.

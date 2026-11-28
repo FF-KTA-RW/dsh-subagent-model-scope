@@ -143,8 +143,8 @@ try {
  * depending on how the module entered the graph — the same code and the same
  * junction succeeded on one hot reload and failed on the next, silently
  * downgrading the plugin to guard-only. `inline-helpers.js` reproduces the three
- * functions instead; it is verified against the upstream implementations
- * (`scripts/exploration/compare-helpers.mjs` compares schemas, validation
+ * functions instead; they were verified against the upstream implementations by
+ * a throwaway comparison script kept outside this repository (schemas, validation
  * wording, concurrency classification, and depth arithmetic).
  */
 const helpers = { defineTool, parentAgentOptionsForDelegation, delegationDepthOf }

@@ -39,7 +39,8 @@
     "client.js",
     "cordis.patch.yml",
     "scripts/check-install.mjs",
-    "README.en.md"
+    "README.en.md",
+    "THIRD-PARTY-NOTICES.md"
   ],
   "dsh": {
     "bundle": {
