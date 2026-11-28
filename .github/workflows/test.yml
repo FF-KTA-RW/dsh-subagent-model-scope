@@ -16,4 +16,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - run: npm test
+      # One step per suite: a red run names the failing file without needing the job log.
+      - name: syntax check
+        run: |
+          node --check index.js
+          node --check takeover.js
+          node --check inline-helpers.js
+          node --check scope-policy.js
+          node --check archive-sweep.js
+          node --check client.js
+      - name: unit tests (scope-policy)
+        run: node test/scope-policy.test.mjs
+      - name: unit tests (archive-sweep)
+        run: node test/archive-sweep.test.mjs
+      - name: integration tests (host-half)
+        run: node test/host-half.mjs
+      - name: install-resolution canary
+        run: node test/check-install.test.mjs

@@ -36,9 +36,21 @@ const plugin = await import(moduleUrl)
 
 // ------------------------------------------------------------------ fixtures
 
+/**
+ * Workspace paths in this platform's own shape.
+ *
+ * `pathKey()` is deliberately platform-aware: Windows paths compare
+ * case-insensitively, POSIX ones do not, and a backslash separates only on
+ * Windows. The fixtures have to follow suit, or the suite silently only runs on
+ * the platform it was written on — which is how it first broke CI on Linux.
+ */
+const WINDOWS = process.platform === 'win32'
+const SEP = WINDOWS ? '\\' : '/'
+const wsPath = (name) => (WINDOWS ? `D:\\Project\\${name}` : `/work/${name}`)
+
 const WORKSPACES = [
-  { id: 'ws-alpha', path: 'D:\\Project\\Alpha' },
-  { id: 'ws-beta', path: 'D:\\Project\\Beta' },
+  { id: 'ws-alpha', path: wsPath('Alpha') },
+  { id: 'ws-beta', path: wsPath('Beta') },
 ]
 
 /**
@@ -151,7 +163,7 @@ check('Config is either a schema or explicitly absent', () => {
 {
   const guard = await load(undefined)
   check('no config leaves delegation untouched', () => {
-    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha'))), undefined)
   })
 }
 
@@ -159,7 +171,7 @@ check('Config is either a schema or explicitly absent', () => {
 {
   const guard = await load(plainConfig({ sessions: { s1: [{ provider: 'a', model: 'b' }] } }))
   check('non-delegation tools pass', () => {
-    assert.equal(guard(exec('read', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guard(exec('read', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha'))), undefined)
   })
 }
 
@@ -175,23 +187,23 @@ check('Config is either a schema or explicitly absent', () => {
 {
   const guard = await load(plainConfig({ sessions: { s1: [{ provider: 'a', model: 'b' }] } }))
   check('session limit denies an out-of-scope route', () => {
-    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
     assert.equal(typeof denial, 'object')
     assert.match(denial.reason, /subagent model scope/)
     assert.match(denial.reason, /x\/y/)
     assert.match(denial.reason, /a\/b/)
   })
   check('session limit allows an in-scope route', () => {
-    assert.equal(guard(exec('subagent', { provider: 'a', model: 'b' }, 's1', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guard(exec('subagent', { provider: 'a', model: 'b' }, 's1', wsPath('Alpha'))), undefined)
   })
   check('session limit ignores a call without an explicit route', () => {
-    assert.equal(guard(exec('subagent', { prompt: 'go' }, 's1', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guard(exec('subagent', { prompt: 'go' }, 's1', wsPath('Alpha'))), undefined)
   })
   check('session limit only applies to that session', () => {
-    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's2', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's2', wsPath('Alpha'))), undefined)
   })
   check('subagent_fork is narrowed the same way', () => {
-    const denial = guard(exec('subagent_fork', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = guard(exec('subagent_fork', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
     assert.match(denial.reason, /subagent_fork/)
   })
 }
@@ -200,19 +212,23 @@ check('Config is either a schema or explicitly absent', () => {
 {
   const guard = await load(plainConfig({ workspaces: { 'ws-alpha': [{ provider: 'a', model: 'b' }] } }))
   check('workspace limit applies to a session whose cwd matches', () => {
-    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
     assert.match(denial.reason, /ws-alpha/)
   })
-  check('workspace limit matches cwd case-insensitively', () => {
-    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'd:\\project\\alpha'))
-    assert.match(denial.reason, /ws-alpha/)
+  check('workspace limit matches a cwd differing only in case on Windows', () => {
+    const variant = WINDOWS ? wsPath('Alpha').toLowerCase() : '/WORK/ALPHA'
+    const result = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', variant))
+    // Windows paths are case-insensitive; POSIX paths are not, and the guard
+    // must not invent a match the filesystem would not make.
+    if (WINDOWS) assert.match(result.reason, /ws-alpha/)
+    else assert.equal(result, undefined)
   })
   check('workspace limit matches a cwd with a trailing separator', () => {
-    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha\\'))
+    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha') + SEP))
     assert.match(denial.reason, /ws-alpha/)
   })
   check('workspace limit leaves another workspace alone', () => {
-    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Beta')), undefined)
+    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Beta'))), undefined)
   })
 }
 
@@ -223,8 +239,8 @@ check('Config is either a schema or explicitly absent', () => {
     workspaces: { 'ws-alpha': [{ provider: 'c', model: 'd' }] },
   }))
   check('session list wins over the workspace list', () => {
-    assert.equal(guard(exec('subagent', { provider: 'a', model: 'b' }, 's1', 'D:\\Project\\Alpha')), undefined)
-    const denial = guard(exec('subagent', { provider: 'c', model: 'd' }, 's1', 'D:\\Project\\Alpha'))
+    assert.equal(guard(exec('subagent', { provider: 'a', model: 'b' }, 's1', wsPath('Alpha'))), undefined)
+    const denial = guard(exec('subagent', { provider: 'c', model: 'd' }, 's1', wsPath('Alpha')))
     assert.match(denial.reason, /ws-alpha|会话/) // the session is the scope that decided
   })
   const fallthrough = await load(plainConfig({
@@ -232,7 +248,7 @@ check('Config is either a schema or explicitly absent', () => {
     workspaces: { 'ws-alpha': [{ provider: 'c', model: 'd' }] },
   }))
   check('an empty session array falls through to the workspace', () => {
-    const denial = fallthrough(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = fallthrough(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
     assert.match(denial.reason, /ws-alpha/)
   })
 }
@@ -242,12 +258,12 @@ check('Config is either a schema or explicitly absent', () => {
   const value = { sessions: {}, workspaces: {} }
   const guard = await load(cellConfig(value))
   check('volatile cells are read live, so a config edit lands immediately', () => {
-    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha'))), undefined)
     value.sessions = { s1: [{ provider: 'a', model: 'b' }] }
-    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
     assert.match(denial.reason, /x\/y/)
     value.sessions = {}
-    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha'))), undefined)
   })
 }
 
@@ -264,7 +280,7 @@ check('Config is either a schema or explicitly absent', () => {
   }
   const guard = await load(cellConfig(value))
   check('a stray enabled:false key from an older patch narrows nothing extra', () => {
-    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
     assert.match(denial.reason, /a\/b/)
   })
 }
@@ -275,14 +291,14 @@ check('Config is either a schema or explicitly absent', () => {
   ctx.get = () => { throw new Error('boom') }
   plugin.apply(ctx, plainConfig({ sessions: { s1: [{ provider: 'a', model: 'b' }] } }))
   check('a throwing workspaceRegistry still denies the session-scoped case', () => {
-    const denial = guards[0](exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = guards[0](exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
     assert.match(denial.reason, /a\/b/)
   })
   const { ctx: ctx2, guards: guards2 } = makeCtx()
   ctx2.get = () => ({ list: () => { throw new Error('boom') } })
   plugin.apply(ctx2, plainConfig({ workspaces: { 'ws-alpha': [{ provider: 'a', model: 'b' }] } }))
   check('a throwing list() degrades to "no workspace", not to a denial', () => {
-    assert.equal(guards2[0](exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guards2[0](exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha'))), undefined)
   })
 }
 
@@ -305,22 +321,22 @@ check('describeScope reports the deciding layer', () => {
   const guard = await load(plainConfig({ sessions: { s1: { disabled: true } } }))
   check('a disabled session refuses subagent, subagent_fork, and workflow', () => {
     for (const tool of ['subagent', 'subagent_fork', 'workflow']) {
-      const denial = guard(exec(tool, { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+      const denial = guard(exec(tool, { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
       assert.equal(typeof denial, 'object', `${tool} must be denied`)
       assert.match(denial.reason, /禁用/)
       assert.match(denial.reason, /s1/)
     }
   })
   check('a disabled session refuses even a call that names no route', () => {
-    const denial = guard(exec('subagent', { prompt: 'go' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = guard(exec('subagent', { prompt: 'go' }, 's1', wsPath('Alpha')))
     assert.equal(typeof denial, 'object')
     assert.match(denial.reason, /禁用/)
   })
   check('a disabled session leaves other tools alone', () => {
-    assert.equal(guard(exec('read', { file_path: 'x' }, 's1', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guard(exec('read', { file_path: 'x' }, 's1', wsPath('Alpha'))), undefined)
   })
   check('a disabled session leaves other sessions alone', () => {
-    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's2', 'D:\\Project\\Alpha')), undefined)
+    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's2', wsPath('Alpha'))), undefined)
   })
 }
 
@@ -328,12 +344,12 @@ check('describeScope reports the deciding layer', () => {
 {
   const guard = await load(plainConfig({ workspaces: { 'ws-alpha': { disabled: true } } }))
   check('a disabled workspace denies a session whose cwd matches', () => {
-    const denial = guard(exec('workflow', { prompt: 'go' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = guard(exec('workflow', { prompt: 'go' }, 's1', wsPath('Alpha')))
     assert.equal(typeof denial, 'object')
     assert.match(denial.reason, /ws-alpha/)
   })
   check('a disabled workspace leaves another workspace alone', () => {
-    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Beta')), undefined)
+    assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Beta'))), undefined)
   })
 }
 
@@ -344,8 +360,8 @@ check('describeScope reports the deciding layer', () => {
     workspaces: { 'ws-alpha': { disabled: true } },
   }))
   check('a session allow-list outranks a disabled workspace', () => {
-    assert.equal(sessionWins(exec('subagent', { provider: 'a', model: 'b' }, 's1', 'D:\\Project\\Alpha')), undefined)
-    const denial = sessionWins(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+    assert.equal(sessionWins(exec('subagent', { provider: 'a', model: 'b' }, 's1', wsPath('Alpha'))), undefined)
+    const denial = sessionWins(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
     assert.match(denial.reason, /a\/b/) // the session list decided, not the disable marker
   })
   const workspaceDisabled = await load(plainConfig({
@@ -353,7 +369,7 @@ check('describeScope reports the deciding layer', () => {
     workspaces: { 'ws-alpha': { disabled: true } },
   }))
   check('an empty session array falls through to a disabled workspace', () => {
-    const denial = workspaceDisabled(exec('subagent', { provider: 'x', model: 'y' }, 's1', 'D:\\Project\\Alpha'))
+    const denial = workspaceDisabled(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha')))
     assert.match(denial.reason, /ws-alpha/)
   })
 }
