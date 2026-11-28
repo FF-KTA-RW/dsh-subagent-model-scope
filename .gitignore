@@ -2,8 +2,10 @@
 node_modules/
 
 # Verification output produced by the test suites
-host-half.result.txt
-check-install.result.txt
+*.result.txt
+
+# Editor state (contains local absolute paths and session ids)
+.markmira/
 
 # Packed artifacts
 *.tgz
