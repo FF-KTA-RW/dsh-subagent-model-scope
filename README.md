@@ -31,6 +31,8 @@ dsh plugin --profile <profile> add dsh-subagent-model-scope
 dsh plugin --profile <profile> add link:/absolute/path/to/dsh-subagent-model-scope
 ```
 
+要求 DSH **0.2.2-rc.5 及以上、0.3.0 以下**（写在 `package.json` 的 `engines.dsh`）。运行时版本不在此范围时，DSH 会跳过本插件并给出诊断，而不是带着不兼容运行。
+
 装好后 **重启 DeepSeek Harness** 即可生效。
 
 ### 从源码开发

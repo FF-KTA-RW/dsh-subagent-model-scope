@@ -32,6 +32,8 @@ Or install a local checkout while developing:
 dsh plugin --profile <profile> add link:/absolute/path/to/dsh-subagent-model-scope
 ```
 
+Requires DSH **0.2.2-rc.5 or newer, below 0.3.0** (declared as `engines.dsh` in `package.json`). Outside that range DSH skips the plugin with a diagnostic rather than running it.
+
 **Restart DeepSeek Harness** after installing.
 
 ### Working on the source
