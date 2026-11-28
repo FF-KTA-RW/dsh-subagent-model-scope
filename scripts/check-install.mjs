@@ -27,7 +27,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
@@ -45,6 +45,27 @@ const failures = []
 const fail = (line) => {
   failures.push(line)
   out.push(`FAIL ${line}`)
+}
+
+/**
+ * Absolute paths named by a `link:` specifier in a manifest or lockfile.
+ *
+ * A Windows path shows up as `link:D:\...` (also caught by the drive-letter
+ * scan below), but POSIX ones are `link:/home/...` and would otherwise be
+ * invisible — the stale-pointer check has to work on both.
+ * @param {string} text
+ * @returns {Set<string>}
+ */
+function linkTargets(text) {
+  const found = new Set()
+  for (const raw of text.split(/\r?\n/)) {
+    for (const match of raw.matchAll(/link:([^"',\s]+)/g)) {
+      const value = match[1].replaceAll('\\\\', '/').replaceAll('\\', '/').replace(/\/+$/, '')
+      if (value.length < 4) continue
+      found.add(isAbsolute(value) ? value : join(PROFILE, value))
+    }
+  }
+  return found
 }
 
 /** dsh-app-boot's packageDirFromAnchor(), verbatim in behaviour. */
@@ -115,7 +136,7 @@ for (const { path, kind } of pointerFiles) {
     continue
   }
   const text = readFileSync(path, 'utf8')
-  const targets = new Set()
+  const targets = linkTargets(text)
   for (const raw of text.split(/\r?\n/)) {
     for (const match of raw.matchAll(/(?<![A-Za-z0-9+.-])[A-Za-z]:[\\/][^"',\s]*/g)) {
       const candidate = match[0].replaceAll('\\\\', '/').replaceAll('\\', '/').replace(/[\\/]+$/, '')
