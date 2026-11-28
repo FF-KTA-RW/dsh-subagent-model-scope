@@ -400,7 +400,10 @@ function frozenPolicy(session) {
  *   selection is switched off there. This is what makes "inherit" follow the
  *   settings page instead of the list frozen into the Session at creation.
  * - `{ disabled: true }` — the scope explicitly forbids delegation; the caller
- *   must refuse before any route check.
+ *   must refuse before any route check. This outranks the switch below.
+ * - `{ selectionEnabled: false }` with a scope configured — the live DSH settings
+ *   have model selection switched off, so the scope's own list cannot widen it
+ *   back: only the parent route remains.
  * - otherwise the scope's own list, intersected with the live upstream ceiling.
  *   An empty `routes` means the scope is configured but nothing survives that
  *   intersection; `requestedAgentOptions` then rejects every explicit route and
@@ -441,6 +444,12 @@ export function policyForScope(ctx, config, session, cwd) {
 
   if (resolved.disabled) {
     return { routes: [], source: resolved.source, key: resolved.key, disabled: true, selectionEnabled: true }
+  }
+
+  // The DSH switch is global: a scope's own allow-list cannot override it. When
+  // model selection is switched off there, the only route left is the parent's.
+  if (upstream.found && !upstream.enabled) {
+    return { routes: [], source: resolved.source, key: resolved.key, disabled: false, selectionEnabled: false }
   }
 
   const ceiling = new Set(upstream.routes.map(route => `${route.provider}\u0000${route.model}`))
@@ -486,6 +495,20 @@ export function apply(ctx, config) {
         sessionId: typeof header?.id === 'string' ? header.id : undefined,
         workspaceId: workspaceIdFor(ctx, header?.cwd),
       })
+      // The DSH switch is global and outranks every scope: with model selection
+      // switched off there, no delegation may name a child route — including the
+      // tools this plugin does not take over (`subagent_fork`, `workflow`).
+      const upstream = readUpstreamSnapshot(ctx)
+      if (upstream.found && !upstream.enabled) {
+        const args = exec.arguments
+        if (args?.provider !== undefined || args?.model !== undefined) {
+          return {
+            reason: `subagent model scope: ${exec.name} 不能在 DSH 关闭「子智能体 → 模型选择」时指定模型；`
+              + '请移除 provider/model，使用父会话模型',
+          }
+        }
+        return undefined
+      }
       if (resolved.routes === undefined) return undefined
       try {
         assertRouteAllowed(resolved, exec.arguments, exec.name)

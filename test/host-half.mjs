@@ -57,9 +57,13 @@ const WORKSPACES = [
  * Build the smallest ctx the plugin touches: `effect`, `tools.guard`,
  * `get('workspaceRegistry')`, `logger`.
  */
-function makeCtx() {
+function makeCtx(upstream) {
   const guards = []
   const effects = []
+  // A reachable upstream settings row, in the shape configEditor.entries() yields.
+  const entries = upstream === undefined
+    ? []
+    : [{ options: { id: 'subagent-model-selection-settings', config: { enabled: upstream.enabled, allowedModels: upstream.routes ?? [] } } }]
   const ctx = {
     effect(factory, label) {
       const undo = factory()
@@ -78,6 +82,9 @@ function makeCtx() {
     get(name) {
       if (name === 'workspaceRegistry') {
         return { list: () => WORKSPACES }
+      }
+      if (name === 'configEditor') {
+        return { entries: () => entries }
       }
       return undefined
     },
@@ -115,8 +122,8 @@ function exec(name, args, sessionId, cwd) {
   return { name, arguments: args, agent: { session: { header: { id: sessionId, cwd } } } }
 }
 
-async function load(config) {
-  const { ctx, guards } = makeCtx()
+async function load(config, upstream) {
+  const { ctx, guards } = makeCtx(upstream)
   plugin.apply(ctx, config)
   assert.equal(guards.length, 1, 'apply() must register exactly one guard')
   return guards[0]
@@ -381,6 +388,35 @@ check('describeScope reports a disabled scope', () => {
     { source: 'session', key: 's1', routes: [], summary: '', disabled: true },
   )
 })
+
+
+// 16. the DSH switch is global: it outranks a configured scope, and covers
+//     the delegation tools this plugin does not take over.
+{
+  const config = plainConfig({ sessions: { s1: [{ provider: 'a', model: 'b' }] } })
+  const off = { enabled: false, routes: [{ provider: 'a', model: 'b' }] }
+  const on = { enabled: true, routes: [{ provider: 'a', model: 'b' }] }
+  const switchedOff = await load(config, off)
+  check('the DSH switch denies an in-scope route once it is off', () => {
+    const denial = switchedOff(exec('subagent', { provider: 'a', model: 'b' }, 's1', wsPath('Alpha')))
+    assert.equal(typeof denial, 'object')
+    assert.match(denial.reason, /关闭「子智能体 → 模型选择」/)
+  })
+  check('the DSH switch denies every delegation tool, not just subagent', () => {
+    for (const tool of ['subagent', 'subagent_fork', 'workflow']) {
+      const denial = switchedOff(exec(tool, { provider: 'a', model: 'b' }, 's1', wsPath('Alpha')))
+      assert.equal(typeof denial, 'object', tool + ' must be denied')
+    }
+  })
+  check('the DSH switch leaves a delegation without a route alone', () => {
+    assert.equal(switchedOff(exec('subagent', { prompt: 'go' }, 's1', wsPath('Alpha'))), undefined)
+  })
+  const switchedOn = await load(config, on)
+  check('a reachable switch that is on leaves the scope in charge', () => {
+    assert.equal(switchedOn(exec('subagent', { provider: 'a', model: 'b' }, 's1', wsPath('Alpha'))), undefined)
+    assert.match(switchedOn(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha'))).reason, /a\/b/)
+  })
+}
 
 log('')
 log(`${passed} integration assertions passed`)

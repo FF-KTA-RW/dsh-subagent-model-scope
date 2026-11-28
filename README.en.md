@@ -72,7 +72,9 @@ Both fields are `.volatile()`, so writing them into the profile's `cordis.patch.
 
 Effective order: **session > workspace > DSH settings (live)**; an unconfigured layer inherits the one above, and an empty array means "this layer is unconfigured".
 
-> "Inherit the DSH settings" reads the values on the settings page as they are right now, not the snapshot taken when the session was created: models added there become usable immediately and removed ones stop working immediately. If model selection is switched off in DSH, only the parent session's own model may be used.
+> "Inherit the DSH settings" reads the values on the settings page as they are right now, not the snapshot taken when the session was created: models added there become usable immediately and removed ones stop working immediately.
+>
+> The **Plugins → Subagents → Model selection** switch outranks every scope: while it is off, even a workspace or session with its own allow-list may only use the parent session's model — `subagent`, `subagent_fork` and `workflow` alike.
 
 ## Environment variables
 

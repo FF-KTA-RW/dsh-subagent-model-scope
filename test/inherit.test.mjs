@@ -31,7 +31,7 @@ const B = { provider: 'p', model: 'model-b' }
 const helpers = { defineTool, parentAgentOptionsForDelegation, delegationDepthOf }
 
 /** A ctx exposing the live settings row, the LLM and the subagent services. */
-function makeCtx({ found = true, enabled = true, routes = [] } = {}) {
+function makeCtx({ found = true, enabled = true, routes = [], workspaces = [] } = {}) {
   const entries = found
     ? [{ options: { id: 'subagent-model-selection-settings', config: { enabled, allowedModels: routes } } }]
     : []
@@ -39,7 +39,7 @@ function makeCtx({ found = true, enabled = true, routes = [] } = {}) {
   return {
     get(name) {
       if (name === 'configEditor') return { entries: () => entries }
-      if (name === 'workspaceRegistry') return { list: () => [] }
+      if (name === 'workspaceRegistry') return { list: () => workspaces }
       if (name === 'llm') {
         return {
           listProviders: async () => [{ id: 'p', name: 'Provider P' }],
@@ -81,12 +81,12 @@ const frozenPolicyFor = (session) => {
   return undefined
 }
 
-function tools(ctx) {
+function tools(ctx, pluginConfig) {
   const options = {
     config: { provider: 'spawn', toolName: 'subagent' },
     helpers,
     frozenPolicyFor,
-    policyFor: (agent) => policyForScope(ctx, undefined, agent.session, undefined),
+    policyFor: (agent) => policyForScope(ctx, pluginConfig, agent.session, undefined),
     onDiagnostic: () => {},
   }
   return {
@@ -107,7 +107,7 @@ async function check(name, run) {
   }
 }
 
-const delegate = (ctx, agent, route) => tools(ctx).delegation.execute(
+const delegate = (ctx, agent, route, pluginConfig) => tools(ctx, pluginConfig).delegation.execute(
   { description: 'x', prompt: 'y', provider: route.provider, model: route.model },
   { agent, signal },
 )
@@ -177,6 +177,44 @@ const delegate = (ctx, agent, route) => tools(ctx).delegation.execute(
     const out = await tools(ctx).discovery.execute({ provider: 'p' }, { agent, signal })
     assert.match(out, /model-a/)
     assert.doesNotMatch(out, /model-b/)
+  })
+}
+
+
+// 5. a configured scope never overrides the DSH switch: off means parent route only
+{
+  const ctx = makeCtx({ enabled: false, routes: [A, B], workspaces: [{ id: 'w1', path: '/work/Alpha' }] })
+  const agent = makeAgent([A])
+  const config = { workspaces: { w1: [A, B] } }
+  const policy = policyForScope(ctx, config, agent.session, undefined)
+  await check('a configured scope still honours the DSH selection switch', () => {
+    assert.equal(policy.source, 'workspace')
+    assert.equal(policy.selectionEnabled, false)
+    assert.deepEqual(policy.routes, [])
+  })
+  await check('a configured scope cannot delegate when the DSH switch is off', async () => {
+    await assert.rejects(delegate(ctx, agent, B, config), /not allowed for this Session/)
+  })
+  await check('a configured scope advertises the parent route only when the switch is off', async () => {
+    const out = await tools(ctx, config).discovery.execute({ provider: 'p' }, { agent, signal })
+    assert.match(out, /model-a/)
+    assert.doesNotMatch(out, /model-b/)
+  })
+}
+
+// 6. an explicit disable still outranks the switch, and the switch never widens a scope
+{
+  const ctx = makeCtx({ enabled: false, routes: [A, B], workspaces: [{ id: 'w1', path: '/work/Alpha' }] })
+  const agent = makeAgent([A])
+  const disabled = { workspaces: { w1: { disabled: true } } }
+  await check('a disabled scope keeps refusing when the DSH switch is also off', () => {
+    const policy = policyForScope(ctx, disabled, agent.session, undefined)
+    assert.equal(policy.disabled, true)
+  })
+  await check('a configured allow-list cannot widen a switched-off DSH setting', async () => {
+    const onCtx = makeCtx({ enabled: false, routes: [A], workspaces: [{ id: 'w1', path: '/work/Alpha' }] })
+    const config = { workspaces: { w1: [A, B] } }
+    await assert.rejects(delegate(onCtx, agent, B, config), /not allowed for this Session/)
   })
 }
 
