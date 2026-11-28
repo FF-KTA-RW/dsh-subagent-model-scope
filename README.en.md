@@ -1,10 +1,10 @@
 # dsh-subagent-model-scope
 
-**简体中文** | [English](./README.en.md)
+[简体中文](./README.md) | **English**
 
 **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin: configure the models a subagent may use, per workspace and per session — and have it apply to sessions that already exist.**
 
-By default DSH writes a session's subagent model allow-list into the session log when the session is created and locks it there. **An existing session cannot change which models its subagents may call; only a new session can.** This plugin adds a gate that is evaluated per delegation call, so **the allow-list can be configured per workspace / per session and still apply immediately to sessions that already exist.**
+By default DSH writes a session's subagent model allow-list into the session log when the session is created and locks it there. **An existing session cannot change which models its subagents may call; only a new session can.** This plugin adds a gate that resolves the effective scope on every delegation call, so **the allow-list can be configured per workspace / per session and still apply immediately to sessions that already exist.**
 
 > The plugin still treats DSH's own **Plugins → Subagents → Model selection** as the upper bound of the subagent model list, and leaves DSH in overall control.
 
