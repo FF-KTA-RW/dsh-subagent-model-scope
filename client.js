@@ -56,6 +56,12 @@ window.__ModuleLoader__.load({
       '.dsms-action:disabled{opacity:0.55;cursor:default}',
       '.dsms-twisty:focus{outline:none}',
       '.dsms-twisty:focus-visible{outline:2px solid rgba(96,153,255,0.85);outline-offset:1px;border-radius:4px}',
+      // Subagent model line: hangs under the composer card and inside the read-only box.
+      '.dsms-model-badge{display:block;padding:0 2px;color:var(--dsw-alias-label-tertiary,rgba(128,128,128,0.95));font-size:11px;line-height:16px;white-space:normal;overflow-wrap:anywhere}',
+      // The read-only composer this plugin takes over for one-shot children mirrors the
+      // shipped frame closely enough that the page does not visibly change shape.
+      '.dsms-readonly{box-sizing:border-box;display:flex;flex-direction:column;gap:4px;margin:8px 0 0;padding:12px 14px;border:1px solid rgba(128,128,128,0.35);border-radius:10px;background:rgba(128,128,128,0.06);color:var(--dsw-alias-label-secondary,inherit);font-size:12px;line-height:18px}',
+      '.dsms-readonly-title{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary,inherit)}',
     ].join('')
 
     function ensureStyle() {
@@ -878,6 +884,122 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------- lifecycle
 
+    // ------------------------------------------------- subagent model badge
+    //
+    // Both surfaces below answer one question: which route is this subagent
+    // actually running on? The Host records it in the `modelSelection` Session
+    // projection (`lastUsed` for the latest request, `next` for the coming one),
+    // and the display names come from the same catalog the model selector reads.
+    // Nothing here can change a selection.
+
+    /** Ask the Host for its model catalog, through whichever gateway is mounted. */
+    const requestCatalog = (resolve) => {
+      const direct = resolve('remote.session')
+      if (direct !== undefined && typeof direct.modelCatalog === 'function') return direct.modelCatalog()
+      const gateway = resolve('remote')
+      let session
+      try {
+        session = gateway?.session
+      } catch {
+        session = undefined
+      }
+      if (session === undefined || typeof session.modelCatalog !== 'function') return undefined
+      return session.modelCatalog()
+    }
+
+    /**
+     * Lazily resolved `供应商:模型` labels.
+     *
+     * The catalog is fetched at most once per page. Until it arrives (or when the
+     * service is unavailable) the raw ids are shown, so the badge never blocks on
+     * the network and never renders an empty slot.
+     */
+    const createModelLabels = (resolve) => {
+      const names = new Map()
+      let loaded = false
+      let pending
+      const ensure = () => {
+        if (loaded) return Promise.resolve()
+        if (pending !== undefined) return pending
+        pending = Promise.resolve(requestCatalog(resolve)).then((result) => {
+          if (result === undefined || result.ok !== true || result.value === undefined) return
+          for (const group of result.value.groups ?? []) {
+            for (const model of group.models ?? []) {
+              names.set(routeKey({ provider: group.id, model: model.id }), `${group.name}:${model.name}`)
+            }
+          }
+          loaded = true
+        }).catch(() => {
+          // Keep the id fallback; the settings page reports catalog errors itself.
+        }).finally(() => {
+          pending = undefined
+        })
+        return pending
+      }
+      return {
+        ensure,
+        text(selection) {
+          if (selection === null || selection === undefined) return undefined
+          return names.get(routeKey(selection)) ?? `${selection.provider}:${selection.model}`
+        },
+      }
+    }
+
+    /** Re-render once, when the catalog arrives, so names replace ids. */
+    const useModelLabel = (source, selection) => {
+      const [, bump] = React.useReducer((n) => n + 1, 0)
+      React.useEffect(() => {
+        if (source === undefined) return undefined
+        let alive = true
+        void source.ensure().then(() => { if (alive) bump() })
+        return () => { alive = false }
+      }, [source])
+      if (source === undefined || selection === null || selection === undefined) return undefined
+      return source.text(selection)
+    }
+
+    /** The route the next model step would use, else the last one actually used. */
+    const currentSelectionOf = (projection) => projection?.lastUsed ?? projection?.next ?? null
+
+    /** Whether this Session belongs to a subagent, addressed or merely listed. */
+    const useIsSubagent = (useSession, useSessions, sessionId) => {
+      const addressed = useSession((snapshot) => snapshot?.subagent !== null && snapshot?.subagent !== undefined)
+      const listed = useSessions((state) => sessionId === undefined
+        ? false
+        : state.byId[sessionId]?.origin === 'subagent')
+      return addressed === true || listed === true
+    }
+
+    /** `conversation.composer.dock`: ambient line under a continuable subagent composer. */
+    function SubagentModelDock(props) {
+      const { useSession, useSessions, sessionId, useProjection, modelLabels } = props
+      const isSubagent = useIsSubagent(useSession, useSessions, sessionId)
+      const selection = currentSelectionOf(useProjection('modelSelection'))
+      const label = useModelLabel(modelLabels, selection)
+      if (!isSubagent || label === undefined) return null
+      return E('div', { className: 'dsms-model-badge', title: label }, `子代理模型：${label}`)
+    }
+
+    /**
+     * `conversation.composer` takeover for one-shot / unknown children.
+     *
+     * Upstream claims the same chain at priority -10 and replaces the resident
+     * composer, so the docks that hang under it never render. This entry wins the
+     * election and reproduces the read-only notice — its copy comes from the
+     * upstream `subagent` locale namespace at runtime, with a built-in fallback —
+     * and adds the model line the shipped notice does not show.
+     */
+    function OneShotSubagentComposer(props) {
+      const { matched, useProjection, modelLabels, readOnlyText } = props
+      const selection = currentSelectionOf(useProjection('modelSelection'))
+      const label = useModelLabel(modelLabels, selection)
+      const oneShot = matched?.reason === 'one-shot'
+      return E('div', { className: 'dsms-readonly', role: 'status' },
+        E('strong', { className: 'dsms-readonly-title' }, oneShot ? readOnlyText.oneShotTitle : readOnlyText.title),
+        E('span', null, oneShot ? readOnlyText.oneShotBody : readOnlyText.unknownBody),
+        label === undefined ? null : E('div', { className: 'dsms-model-badge', title: label }, `子代理模型：${label}`),
+      )
+    }
     /**
      * Wire the page to the services it needs. Everything is soft: a host that
      * lacks `configForms` or `workspaces` still renders, with the gap stated
@@ -912,29 +1034,75 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const loadCatalog = () => {
-        // The gateway installs one traced service per Remote namespace, keyed
-        // `remote.<namespace>`, so `remote.session` is its own service rather
-        // than a property of the `remote` gateway. Try the namespace service
-        // first and fall back to the gateway's own accessor.
-        const direct = resolve('remote.session')
-        if (direct !== undefined && typeof direct.modelCatalog === 'function') return direct.modelCatalog()
-        const gateway = resolve('remote')
-        let session
-        try {
-          session = gateway?.session
-        } catch {
-          session = undefined
-        }
-        if (session === undefined || typeof session.modelCatalog !== 'function') return undefined
-        return session.modelCatalog()
-      }
+      // The gateway installs one traced service per Remote namespace, keyed
+      // `remote.<namespace>`, so `remote.session` is its own service rather than a
+      // property of the `remote` gateway. `requestCatalog` tries the namespace
+      // service first and falls back to the gateway's own accessor.
+      const loadCatalog = () => requestCatalog(resolve)
 
       const slots = resolve('slots')
       if (slots === undefined || typeof slots.register !== 'function') return
 
       ensureStyle()
 
+      const modelLabels = createModelLabels(resolve)
+
+      // Read-only copy comes from the upstream `subagent` namespace, so the box
+      // follows the user's language; the fallback keeps it readable when that
+      // package is older or absent.
+      const subagentText = (() => {
+        const fallback = {
+          title: '此子智能体暂时只读',
+          oneShotTitle: '一次性子智能体记录',
+          oneShotBody: '一次性任务不支持后续消息，可在这里查看完整执行记录。',
+          unknownBody: '读取子会话后才能确定是否可继续。',
+        }
+        const locale = resolve('locale')
+        if (locale === undefined || typeof locale.bind !== 'function') return fallback
+        let translate
+        try {
+          translate = locale.bind('subagent')
+        } catch {
+          return fallback
+        }
+        const read = (key, value) => {
+          try {
+            const text = translate(key)
+            return typeof text === 'string' && text !== '' && text !== key ? text : value
+          } catch {
+            return value
+          }
+        }
+        return {
+          title: read('readonly.title', fallback.title),
+          oneShotTitle: read('readonly.oneShot.title', fallback.oneShotTitle),
+          oneShotBody: read('readonly.oneShot.body', fallback.oneShotBody),
+          unknownBody: read('readonly.unknown.body', fallback.unknownBody),
+        }
+      })()
+
+      // Ambient line under a continuable subagent's composer.
+      ctx.effect(() => slots.inject('conversation.composer.dock', () => slots.register({
+        name: 'conversation.composer.dock',
+        id: 'subagent-model',
+        order: 50,
+        inject: () => ({ modelLabels }),
+      }, SubagentModelDock)), 'dsh-subagent-model-scope: subagent model line')
+
+      // One-shot / unknown children replace the resident composer upstream, so the
+      // line has to live inside that takeover. -20 wins the descending election.
+      ctx.effect(() => slots.inject('conversation.composer', () => slots.register({
+        name: 'conversation.composer',
+        priority: -20,
+        select: (owner) => {
+          const subagent = owner?.session?.subagent
+          if (subagent === undefined || subagent === null) return null
+          const mode = subagent.address?.mode
+          if (mode === 'one-shot' || mode === 'unknown') return { reason: mode }
+          return null
+        },
+        inject: () => ({ modelLabels, readOnlyText: subagentText }),
+      }, OneShotSubagentComposer)), 'dsh-subagent-model-scope: one-shot composer')
       ctx.effect(() => slots.inject('settings.section', () => slots.register({
         name: 'settings.section',
         id: NS,
