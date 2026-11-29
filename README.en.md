@@ -20,6 +20,8 @@ By default DSH writes a session's subagent model allow-list into the session log
 - **Configure the allow-list**: open Settings → Subagent models, select a workspace (or expand it and select a session), tick the models that workspace / session may use, then save.
 - **Three states**: a scope inherits the layer above by default. Ticking models and saving narrows it to exactly those models; **Inherit** hands control back to the layer above; **Disable** blocks all delegation from that workspace / session.
 
+![Subagent model settings: workspace and session tree on the left, model allow-list on the right](assets/setting.png)
+
 ## Install
 
 ```sh

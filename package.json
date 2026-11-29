@@ -25,6 +25,14 @@
     "dsh": ">=0.2.2-rc.5 <0.3.0-0",
     "node": ">=20"
   },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": ">=3.19.0 <4"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -41,7 +49,9 @@
     "cordis.patch.yml",
     "scripts/check-install.mjs",
     "README.en.md",
-    "THIRD-PARTY-NOTICES.md"
+    "THIRD-PARTY-NOTICES.md",
+    "screenshots.json",
+    "assets"
   ],
   "dsh": {
     "bundle": {
