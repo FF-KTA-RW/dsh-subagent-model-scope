@@ -5,21 +5,21 @@
  *
  * Why a takeover is needed at all
  * -------------------------------
- * Upstream `@deepseek-ai/dsh-tool-subagent` validates a child route inside its
- * own `execute()` against `subagentModelSelectionPolicy(handle, parent.session)`.
- * That projection is folded from one `subagent/model-selection-policy` log event
- * written once at Session creation; the fold ignores every later event, and the
- * event payload is deep-frozen. So a Session's allow-list is a historical fact,
- * not a live setting.
+ * Upstream `@deepseek-ai/dsh-tool-subagent` reads the Host-level
+ * `subagentModelSelection` setting live on each delegation, but that list is
+ * global. It has no per-workspace or per-session narrowing. This module shadows
+ * the upstream `subagent` and `list_subagent_models` definitions in each Agent's
+ * own scope and evaluates the plugin scope before falling back to the Host
+ * allow-list. The copies track 0.3.0-rc.2 upstream: live allowedRoutes /
+ * defaultRoute, route-field normalization, `guidance` and `host: independent`.
  *
  * `ctx.subagents.startActivation()` itself validates nothing but provider,
  * capabilities, depth and a live parent, so a tool that does its own validation
  * can start a child on any routable model.
  *
  * `ToolsService.register()` lets a registration in an Agent's own Context shadow
- * the global tool of the same name (`own` entries win unconditionally in
- * `view()`), which is how this module replaces the tool without disabling the
- * upstream plugin.
+ * the global tool of the same name, which is how this module replaces the tool
+ * without disabling the upstream plugin.
  *
  * What is replaced, and what is not
  * ---------------------------------
@@ -30,8 +30,8 @@
  * pieces it does export (`parentAgentOptionsForDelegation`, `delegationDepthOf`,
  * `defineTool`) are injected by the caller.
  *
- * A Scope with no plugin-level allow-list keeps behaving exactly like upstream:
- * this module then reads the same frozen projection upstream would read.
+ * A Scope with no plugin-level allow-list keeps behaving like 0.3.0 upstream:
+ * this module then reads the same live Host setting.
  *
  * This file deliberately has no static import of any `@deepseek-ai/*` package.
  * Those are injected by `index.js`, which loads them defensively, so that a host
@@ -48,22 +48,23 @@ const PROMPT_DESCRIPTION = 'The complete, self-contained task for the subagent. 
   + ' context, so include everything it needs.'
 
 /**
- * Upstream guidance injected beside the tool.
+ * Upstream guidance text for the shared `tool:subagent` section.
  *
- * Upstream hides its copy whenever the tool it registered is not the one in
- * scope (`ctx.tools.get(name, scope) === definition`), so replacing the tool
- * would silently drop every delegation rule. This module re-registers the same
- * prose, with the delegation tool names it actually finds in scope.
+ * 0.3.0 attaches it as ToolDefinition.guidance; ToolsService renders the section
+ * while the viewing scope's registrations resolve the owning tool (PTC root
+ * included) and passes the available tool names sorted. The text matches the
+ * 0.3.0-rc.2 wording, including the subagent concurrency limit and retirement.
  * @param {string} names - the visible delegation tools, already joined for prose.
+ * @param {number} limit - current maximum number of active subagents.
  * @returns {string}
  */
-function guidanceFor(names) {
+function guidanceFor(names, limit) {
   return `Start independent delegations with ${names} together in one assistant message and continue useful work while`
-    + ' they run. When only waiting for their results remains, end your turn instead of sleeping or polling; the next'
-    + ' result starts a new turn. Collect the subagent results required to complete the task before giving the user a'
-    + ' final answer.\n\nBash, formatters, code generators, and scripts can overwrite concurrent edits without conflict'
-    + ' detection; coordinate their changes explicitly. The agent integrating the work must review the final diff and'
-    + ' run relevant tests.'
+    + ` they run. The concurrency limit of all the subagents is ${limit}. When only waiting for their results remains,`
+    + ' end your turn instead of sleeping or polling; the next result starts a new turn. Collect the subagent results'
+    + ' required to complete the task before giving the user a final answer.\n\nBash, formatters, code generators, and'
+    + ' scripts can overwrite concurrent edits without conflict detection; coordinate their changes explicitly. The'
+    + ' agent integrating the work must review the final diff and run relevant tests.'
 }
 
 // ---------------------------------------------------------------------------
@@ -71,6 +72,29 @@ function guidanceFor(names) {
 // Reproduced verbatim in behaviour from dsh-tool-subagent/src/model-selection.ts
 // and dsh-tool-subagent/src/preset-selection.ts.
 // ---------------------------------------------------------------------------
+
+/**
+ * Whether an optional string tool argument carries a value. Some models send
+ * `""` for optional fields they leave unset.
+ * @param {string | undefined} value
+ * @returns {boolean}
+ */
+export function hasText(value) {
+  return value !== undefined && value !== ''
+}
+
+/**
+ * Read model-facing route fields from tool arguments, treating an empty string as an omitted field.
+ * @param {{ provider?: string, model?: string, reasoning_effort?: string }} args
+ * @returns {{ provider?: string, model?: string, reasoning_effort?: string }}
+ */
+export function delegationModelRequest(args) {
+  return {
+    ...hasText(args?.provider) ? { provider: args.provider } : {},
+    ...hasText(args?.model) ? { model: args.model } : {},
+    ...hasText(args?.reasoning_effort) ? { reasoning_effort: args.reasoning_effort } : {},
+  }
+}
 
 /** Whether the model asked for an explicit child route. */
 export function hasDelegationModelRequest(request) {
@@ -218,15 +242,14 @@ export class PresetSelection {
  *   `allowedAgentPresets`).
  * @param {(agent: object) => { routes: object[], source: string, key: string, ceiling: object[] | undefined } | undefined} options.policyFor
  *   Effective allow-list for a calling agent; `undefined` means "no plugin-level
- *   limit", in which case upstream's frozen Session policy is used instead.
- * @param {(session: object) => object[] | undefined} options.frozenPolicyFor
- *   Upstream's own frozen Session policy, used when this plugin is unconfigured.
+ *   limit", in which case the 0.3.0 Host setting applies (only the parent route
+ *   may be selected when the Host setting is unavailable).
  * @param {object} options.helpers - `{ defineTool, parentAgentOptionsForDelegation }`.
  * @param {() => void} [options.onDiagnostic]
  * @returns {object} ToolDefinition
  */
 export function createDelegationTool(ctx, options) {
-  const { config, policyFor, frozenPolicyFor, helpers } = options
+  const { config, policyFor, helpers } = options
   const { defineTool, parentAgentOptionsForDelegation } = helpers
   const toolName = config.toolName ?? 'subagent'
   const presets = new PresetSelection(config)
@@ -234,6 +257,13 @@ export function createDelegationTool(ctx, options) {
 
   return defineTool({
     name: toolName,
+    host: 'independent',
+    guidance: {
+      section: 'tool:subagent',
+      order: 'TOOL_SUBAGENT',
+      retirement: 'The subagent delegation tools are no longer available. Their instructions no longer apply.',
+      text: available => guidanceFor(available.map(name => `\`${name}\``).join(' or '), ctx.get('subagents')?.maxActiveSubagents),
+    },
     description: SUBAGENT_DESCRIPTION
       + ' This tool starts an independently managed subagent and immediately returns its name. If you are still online'
       + ' when it finishes, the runtime automatically delivers its completion notice. The notice includes the final'
@@ -314,12 +344,12 @@ export function createDelegationTool(ctx, options) {
       }
       const providerRouteDefaults = provider.agentRouteDefaults
       const agentPreset = presets.resolve(args)
-      const modelRequest = args
+      const modelRequest = delegationModelRequest(args)
       const parentOptions = parentAgentOptionsForDelegation(parent)
 
       // The single behavioural difference from upstream: the baseline is the
       // plugin's live per-Scope allow-list (already intersected with the live
-      // upstream ceiling) instead of the Session's frozen policy event.
+      // upstream ceiling) instead of the Host's global allow-list.
       const scoped = policyFor(parent)
       // A disabled Scope refuses before any route is even considered. The guard
       // already denies this call; repeating it here keeps the refusal readable
@@ -329,12 +359,7 @@ export function createDelegationTool(ctx, options) {
         throw new Error(`subagent model scope: ${config.toolName ?? 'subagent'} 被拒绝：${disabledLabel(scoped)}`)
       }
       const modelSelectionPolicy = scoped === undefined
-        ? (() => {
-          // No scope and no reachable DSH settings row: keep upstream's frozen
-          // Session policy, exactly as before.
-          const frozen = frozenPolicyFor(parent.session)
-          return frozen === undefined ? undefined : { routes: frozen }
-        })()
+        ? undefined
         : scoped.selectionEnabled === false
           // The live DSH settings have model selection switched off, so a child
           // may only run on the parent's own route.
@@ -347,11 +372,24 @@ export function createDelegationTool(ctx, options) {
           }
           : { routes: scoped.routes, source: scoped.source, key: scoped.key }
 
+      // DSH 0.3.0's Host default child route. It only replaces parent
+      // inheritance: a provider's agentRouteDefaults or tool agentOptions win.
+      const settingsRoute = hasDelegationModelRequest(modelRequest)
+        ? undefined
+        : providerRouteDefaults === undefined
+            && config.agentOptions?.provider === undefined
+            && config.agentOptions?.model === undefined
+          ? ctx.get('subagentModelSelection')?.defaultRoute?.()
+          : undefined
+
       const requiresRoutePreflight = hasDelegationModelRequest(modelRequest)
         || hasConfiguredLlmSelection(config.agentOptions)
-      const configuredChildAgentOptions = requiresRoutePreflight && providerRouteDefaults !== undefined
-        ? { ...providerRouteDefaults, ...config.agentOptions }
-        : config.agentOptions
+        || settingsRoute !== undefined
+      const configuredChildAgentOptions = settingsRoute !== undefined
+        ? { ...config.agentOptions, ...settingsRoute, reasoningEffort: undefined }
+        : requiresRoutePreflight && providerRouteDefaults !== undefined
+          ? { ...providerRouteDefaults, ...config.agentOptions }
+          : config.agentOptions
       const requested = requestedAgentOptions(
         configuredChildAgentOptions,
         modelRequest,
@@ -360,13 +398,14 @@ export function createDelegationTool(ctx, options) {
         parentOptions,
       )
 
-      if (requiresRoutePreflight) {
+      if (provider.continuable !== true && requiresRoutePreflight) {
         const llm = ctx.get('llm')
         if (llm === undefined) {
           throw new Error('cannot resolve the selected child LLM route because the `llm` service is unavailable')
         }
         const inheritParentReasoningEffort = providerRouteDefaults === undefined
           && !hasDelegationModelRequest(modelRequest)
+          && settingsRoute === undefined
         await preflightChildLlmRoute(llm, parentOptions, requested, exec.signal, inheritParentReasoningEffort)
         if (subagents.getProvider(config.provider) !== provider) {
           throw new Error(`subagent provider "${config.provider}" changed while resolving the child LLM route; retry the delegation`)
@@ -397,20 +436,19 @@ export function createDelegationTool(ctx, options) {
 }
 
 /**
- * Build a `list_subagent_models` replacement that reports the plugin's allow-list
- * instead of the Session's frozen snapshot.
+ * Build a `list_subagent_models` replacement that reports the plugin's effective
+ * allow-list (scope intersected with the live Host setting), not the global list.
  *
- * The upstream tool reads the same frozen projection, so on an older Session it
- * advertises models that delegation will then reject — the model picks a route
- * it was told it could use and fails. This version answers from the live scope.
+ * Upstream reads the global Host setting, so a configured scope must answer from
+ * its own live scope to avoid advertising a route that delegation will reject.
  *
  * @param {object} ctx - plugin Context.
- * @param {object} options - same `policyFor` / `frozenPolicyFor` as above.
+ * @param {object} options - same `policyFor` as above.
  * @returns {object} ToolDefinition
  */
 export function createDiscoveryTool(ctx, options) {
   const { defineTool, parentAgentOptionsForDelegation } = options.helpers
-  const { policyFor, frozenPolicyFor } = options
+  const { policyFor } = options
 
   /**
    * The routes this tool may advertise for one calling Agent.
@@ -439,8 +477,6 @@ export function createDiscoveryTool(ctx, options) {
       }
       return { routes: scoped.routes, selectionEnabled: true }
     }
-    const frozen = frozenPolicyFor(agent.session)
-    if (frozen !== undefined) return { routes: frozen, selectionEnabled: true }
     const parentOptions = parentAgentOptionsForDelegation(agent)
     if (parentOptions?.provider === undefined || parentOptions?.model === undefined) {
       throw new Error('cannot discover child LLM routes without a parent provider and model')
@@ -469,6 +505,7 @@ export function createDiscoveryTool(ctx, options) {
 
   return defineTool({
     name: 'list_subagent_models',
+    host: 'independent',
     description: 'List the LLM routes a `subagent` delegation may use in this Session. Call it with no arguments for'
       + ' providers, with `provider` for that provider\'s models, and with `provider` + `model` for the reasoning'
       + ' efforts that model accepts. Model ids are listed without their provider; `provider` and `model` are two'
@@ -558,13 +595,14 @@ export function createDiscoveryTool(ctx, options) {
 }
 
 /**
- * Register the replacement tools and the two prompt contributions inside one
- * Agent's own scope.
+ * Register the replacement tools and the depth context inside one Agent's own
+ * scope.
  *
  * Registrations made through `agent.ctx` land in that Agent's layer, which wins
  * over the global tool of the same name, and unwind when the Agent is disposed.
- * `systemPrompt.section()` / `.context()` follow the same rule — a scoped entry
- * shadows the global one with the same name — so these replace upstream's
+ * DSH 0.3.0 registers each ToolDefinition.guidance's section inside
+ * ToolsService.register(); `systemPrompt.context()` follows the same
+ * scoped-shadow rule for the depth hint, so these replace upstream's
  * contributions instead of duplicating them.
  *
  * The caller owns the lifetime, and deliberately does not wrap this call in
@@ -580,15 +618,12 @@ export function createDiscoveryTool(ctx, options) {
  * @param {string} options.toolName - the delegation tool name being replaced.
  * @param {number | 'provider-managed' | undefined} options.maxDepth - upstream config.
  * @param {(agent: object) => number} options.delegationDepthOf - injected helper.
- * @param {() => string[]} options.delegationCandidates - every delegation tool name
- *   that may be in scope, used to decide whether this scope owns the guidance
- *   section (upstream prints it once, for the alphabetically first tool).
  * @param {() => void} [options.onInstalled]
  * @returns {() => void} disposer for every registration made here.
  */
 export function installInAgent(agent, definitions, options) {
   const scope = agent.ctx
-  const { toolName, maxDepth: configuredMaxDepth, delegationDepthOf, delegationCandidates } = options
+  const { toolName, maxDepth: configuredMaxDepth, delegationDepthOf } = options
   const report = options.onDiagnostic ?? (() => {})
 
   // `ctx.get()` never requires an inject declaration; a property access such as
@@ -611,58 +646,16 @@ export function installInAgent(agent, definitions, options) {
   }
 
   try {
-    /**
-     * Whether one delegation tool name is actually visible in a scope.
-     *
-     * For the tool this module owns, upstream's rule applies unchanged:
-     * visibility means "the definition in scope is this object". For a name
-     * this module does not own (`subagent_fork` keeps upstream's copy), the
-     * identity is unknown here, so presence stands in for it — enough for
-     * the only decision it feeds, "is this the alphabetically first visible
-     * delegation tool".
-     * @param {string} name
-     * @param {object} context
-     * @returns {boolean}
-     */
-    const isVisible = (name, context) => {
-      let found
-      try {
-        found = tools.get(name, context.scope)
-      } catch {
-        return false
-      }
-      if (found === undefined) return false
-      if (name === toolName) return found === definitions.delegation
-      return true
-    }
-
-    disposers.push(prompts.section({
-      name: `tool:${toolName}`,
-      order: prompts.getSectionOrder('TOOL_SUBAGENT'),
-      text: (context) => {
-        // A prompt callback that throws breaks assembly for the whole Agent, so
-        // every failure degrades to "print nothing" instead.
-        try {
-          // Upstream prints this once for the alphabetically first delegation
-          // tool in scope. Reproduce that rule against the names actually
-          // visible here, so `subagent` and `subagent_fork` still share one copy.
-          const visible = (delegationCandidates?.() ?? [toolName])
-            .filter(name => isVisible(name, context))
-            .sort()
-          if (visible[0] !== toolName) return ''
-          return guidanceFor(visible.map(name => `\`${name}\``).join(' or '))
-        } catch {
-          return ''
-        }
-      },
-    }))
+    // DSH 0.3.0 registers the delegation guidance from ToolDefinition.guidance
+    // inside ToolsService; it resolves visibility against scoped registrations
+    // (works for both the native and the PTC root). The depth context below
+    // keeps the upstream name, so this Agent-scoped entry shadows upstream's.
     disposers.push(prompts.context({
       name: `tool:${toolName}:depth`,
       order: prompts.getContextOrder('SUBAGENT_DELEGATION'),
       text: (context) => {
         try {
           if (context.agent === undefined) return ''
-          if (tools.get(toolName, context.scope) !== definitions.delegation) return ''
           const max = subagents.resolveMaxDepth(configuredMaxDepth)
           if (max === undefined) return ''
           const depth = delegationDepthOf(context.agent)

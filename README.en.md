@@ -4,7 +4,7 @@
 
 **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin: configure the models a subagent may use, per workspace and per session — and have it apply to sessions that already exist.**
 
-By default DSH writes a session's subagent model allow-list into the session log when the session is created and locks it there. **An existing session cannot change which models its subagents may call; only a new session can.** This plugin adds a gate that resolves the effective scope on every delegation call, so **the allow-list can be configured per workspace / per session and still apply immediately to sessions that already exist.**
+DSH's **Plugins → Subagents → Model selection** setting is global. This plugin adds a gate on the delegation path that resolves the scope on every call, so **the allow-list can be narrowed per workspace / per session and applies immediately to sessions that already exist.**
 
 > The plugin still treats DSH's own **Plugins → Subagents → Model selection** as the upper bound of the subagent model list, and leaves DSH in overall control.
 
@@ -34,7 +34,7 @@ Or install a local checkout while developing:
 dsh plugin --profile <profile> add link:/absolute/path/to/dsh-subagent-model-scope
 ```
 
-Requires DSH **0.2.2-rc.5 or newer, below 0.3.0**. Outside that range DSH skips the plugin with a diagnostic rather than running it.
+Requires DSH **0.3.0-rc.2 or newer, below 0.4.0**. Outside that range DSH skips the plugin with a diagnostic rather than running it.
 
 **Restart DeepSeek Harness** after installing.
 
@@ -74,7 +74,7 @@ Both fields are `.volatile()`, so writing them into the profile's `cordis.patch.
 
 Effective order: **session > workspace > DSH settings (live)**; an unconfigured layer inherits the one above, and an empty array means "this layer is unconfigured".
 
-> "Inherit the DSH settings" reads the values on the settings page as they are right now, not the snapshot taken when the session was created: models added there become usable immediately and removed ones stop working immediately.
+> "Inherit the DSH settings" reads the values on the settings page as they are right now: models added there become usable immediately and removed ones stop working immediately.
 >
 > The **Plugins → Subagents → Model selection** switch outranks every scope: while it is off, even a workspace or session with its own allow-list may only use the parent session's model — `subagent`, `subagent_fork` and `workflow` alike.
 
@@ -90,7 +90,7 @@ Effective order: **session > workspace > DSH settings (live)**; an unconfigured 
 ## How it works
 
 1. The **Host half** registers a `tools.guard()` on the root context. Before every tool call the guard resolves the scope from the session id / cwd: an unconfigured scope is left alone, and a configured one returns a denial reason when the requested route falls outside its allow-list.
-2. **It also takes over the tools themselves.** An existing session's allow-list was frozen into its session log at creation, and a guard can only deny — never widen. The plugin therefore registers same-named `subagent` / `list_subagent_models` in `agent.ctx`, replacing the frozen policy with one evaluated from live config. That is what lets an existing session pick up a new list, provided those models are already allowed under **Plugins → Subagents → Model selection**, which stays the ceiling.
+2. **It also takes over the tools themselves.** DSH 0.3's **Plugins → Subagents → Model selection** is a global live setting. The plugin registers same-named `subagent` / `list_subagent_models` in `agent.ctx` so the per-workspace / per-session rule is applied on top of that global ceiling. The replacements carry the 0.3.0 `guidance` / `host: independent` fields and follow upstream's default child route and empty-string route-field handling.
 3. The **Client half** is a settings section; every write goes through `configForms` into the plugin's own namespace.
 
 Diagnostics go to `~/.dsh/subagent-model-scope.log`, one line per event with a UTC timestamp. Read it first when something looks wrong.
@@ -99,8 +99,8 @@ Diagnostics go to `~/.dsh/subagent-model-scope.log`, one line per event with a U
 
 - `@deepseek-ai/schemastery` ships with DSH rather than as a dependency of this package. Running `npm test` with a plain Node cannot resolve it, so the plugin exports `Config = undefined`: the settings page cannot read or save config, while the guard and the tool takeover are unaffected. This is a test-environment behaviour; it does not happen inside DSH.
 - A session that is **unarchived** has already had its config cleared at archive time and must be configured again.
-- Deciding an existing session's allow-list depends on DSH's upstream event shape; re-check it after a major DSH change.
-- The plugin shadows two tools and two system-prompt sections, so upstream changes to either need a matching update here.
+- The Host takeover copies DSH 0.3.0-rc.2's `tool-subagent` rules; re-check those internal contracts after a major DSH change.
+- The plugin shadows two tools and registers the `tool:subagent` guidance and `tool:subagent:depth` context, so upstream changes to those APIs need a matching update here.
 
 ## License
 

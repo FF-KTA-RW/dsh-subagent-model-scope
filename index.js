@@ -74,8 +74,6 @@ const UPSTREAM_TOOL_MODULE = '@deepseek-ai/dsh-tool-subagent'
 /** Spawn-tool defaults used when no row describes the delegation tool. */
 const DEFAULT_TOOL_CONFIG = { provider: 'spawn', toolName: 'subagent' }
 
-/** Session event carrying the allow-list upstream froze at creation. */
-const POLICY_EVENT = 'subagent/model-selection-policy'
 
 /**
  * Diagnostic log file.
@@ -325,80 +323,17 @@ function readUpstreamToolConfig(ctx) {
 }
 
 /**
- * Every delegation tool name the profile currently mounts.
- *
- * Upstream prints one shared guidance block for the alphabetically first
- * delegation tool in scope, so the replacement section has to know which other
- * names might be visible beside it (`subagent_fork` keeps upstream's copy, and
- * this plugin does not know that definition object).
- * @param {any} ctx
- * @returns {string[]}
- */
-function delegationToolNames(ctx) {
-  const names = new Set()
-  let entries
-  try {
-    entries = ctx.get('configEditor')?.entries?.()
-  } catch {
-    entries = undefined
-  }
-  if (Array.isArray(entries)) {
-    for (const row of entries) {
-      const id = row?.options?.id
-      const moduleName = row?.options?.name
-      const known = (typeof id === 'string' && id.startsWith(UPSTREAM_TOOL_ENTRY))
-        || moduleName === UPSTREAM_TOOL_MODULE
-      if (!known) continue
-      const config = row.options?.config
-      const toolName = readCell(config?.toolName, undefined)
-      if (typeof toolName === 'string' && toolName.trim() !== '') names.add(toolName.trim())
-    }
-  }
-  // The row this plugin replaces is always a spawn delegation tool, and a preset
-  // composition hides its row from `entries()`, so its own name is always a
-  // candidate: without it the alphabetical-first check would silently drop the
-  // guidance block.
-  names.add(DEFAULT_TOOL_CONFIG.toolName)
-  return [...names]
-}
-
-/**
- * Read the allow-list upstream froze into a Session's log.
- *
- * This mirrors the fold upstream does, straight from the log: the first
- * `subagent/model-selection-policy` event wins, and every later one is ignored.
- * Reading the log keeps the fallback working even when
- * `ctx.sessionProjections` is unavailable.
- * @param {any} session
- * @returns {Array<{ provider: string, model: string }> | undefined}
- */
-function frozenPolicy(session) {
-  let events
-  try {
-    events = session?.ownEvents?.()
-  } catch {
-    return undefined
-  }
-  if (!Array.isArray(events)) return undefined
-  for (const event of events) {
-    if (event?.type !== POLICY_EVENT) continue
-    const routes = normalizeRoutes(event.data?.allowedModels)
-    return routes.length === 0 ? undefined : routes
-  }
-  return undefined
-}
-
-/**
  * Effective allow-list for one Agent.
  *
  * Outcomes:
  * - `undefined` — no scope is configured **and** the DSH settings row is not
- *   reachable. The caller then keeps upstream's frozen Session policy, because
- *   missing settings must not be mistaken for "deny everything".
+ *   reachable. DSH 0.3.0 treats a missing policy as "explicit selection is
+ *   limited to the parent route"; the takeover then likewise allows no
+ *   other explicit route.
  * - `{ source: 'upstream' }` — no scope is configured, so the live DSH settings
  *   decide: their current allow-list, or `selectionEnabled: false` when model
  *   selection is switched off there. This is what makes "inherit" follow the
- *   settings page instead of the list frozen into the Session at creation.
+ *   settings page's live value.
  * - `{ disabled: true }` — the scope explicitly forbids delegation; the caller
  *   must refuse before any route check. This outranks the switch below.
  * - `{ selectionEnabled: false }` with a scope configured — the live DSH settings
@@ -430,8 +365,8 @@ export function policyForScope(ctx, config, session, cwd) {
 
   if (resolved.routes === undefined) {
     // Nothing configured here: follow the settings page as it is right now.
-    // With the row unreachable, report "no opinion" and let the caller fall back
-    // to upstream's frozen policy rather than treating it as an empty list.
+    // With the row unreachable report "no opinion"; 0.3.0 upstream then allows
+    // only the parent route (it no longer reads the old frozen Session event).
     if (!upstream.found) return undefined
     return {
       routes: upstream.enabled ? upstream.routes : [],
@@ -616,9 +551,8 @@ function mountArchiveSweep(ctx, config, warn) {
 /**
  * Install the replacement delegation tools into every Agent scope.
  *
- * A Scope with no plugin-level allow-list never sees a behavioural change: the
- * replacement then reads the very frozen policy upstream reads, so the only
- * difference is which object the model talks to.
+ * A Scope with no plugin-level allow-list follows 0.3.0 upstream's live Host
+ * setting; the replacement only adds the per-workspace / per-session narrowing.
  * @param {any} ctx
  * @param {unknown} config
  * @param {(message: string, error?: unknown) => void} warn
@@ -631,22 +565,18 @@ function mountTakeover(ctx, config, warn) {
   // Installed plugin == active plugin: there is no master switch left to read,
   // so the scope lookup runs on every delegation.
   const policyFor = agent => policyForScope(ctx, config, agent.session, undefined)
-  const frozenPolicyFor = session => frozenPolicy(session)
 
   let delegation
   let discovery
   try {
-    delegation = createDelegationTool(ctx, { config: upstreamConfig, policyFor, frozenPolicyFor, helpers, onDiagnostic: warn })
-    discovery = createDiscoveryTool(ctx, { policyFor, frozenPolicyFor, helpers })
+    delegation = createDelegationTool(ctx, { config: upstreamConfig, policyFor, helpers, onDiagnostic: warn })
+    discovery = createDiscoveryTool(ctx, { policyFor, helpers })
   } catch (error) {
     warn(`could not build the replacement tools: ${String(error)}`)
     return 'off'
   }
 
   const definitions = { delegation, discovery }
-  // Re-read per assembly, so mounting or unmounting `subagent_fork` in the
-  // profile is reflected without a restart.
-  const delegationCandidates = () => delegationToolNames(ctx)
   const installed = new Map()
 
   /**
@@ -666,7 +596,6 @@ function mountTakeover(ctx, config, warn) {
         toolName: delegation.name,
         maxDepth: upstreamConfig.maxDepth,
         delegationDepthOf: helpers.delegationDepthOf,
-        delegationCandidates,
         onDiagnostic: warn,
       }))
       diagnose(`takeover: installed into agent ${String(agent?.name)}`)

@@ -4,7 +4,7 @@
 
 **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件：按工作区 / 按会话配置子代理可用模型，对已有会话即时生效。**
 
-DSH 默认在会话创建时将子代理模型白名单写入会话日志并锁定，**已存在的会话无法变更子代理模型调用范围，只能新开会话。**本插件在委派工具的调用路径上增加了一道按作用域求值的闸门，**允许用户以工作区/会话的颗粒度配置子代理模型白名单，且对已存在的会话也能立即生效。**
+DSH 的「子智能体 → 模型选择」是全局设置；本插件在委派工具的调用路径上增加了一道按工作区 / 会话求值的闸门，**允许以更细的颗粒度收窄子代理可用的模型，且对已有会话也立即生效**。
 
 > 插件仍以 DSH 本身的 **"插件 → 子智能体 → 模型选择" 为子代理模型清单的上限**，接受 DSH 配置为总控。
 
@@ -33,7 +33,7 @@ dsh plugin --profile <profile> add dsh-subagent-model-scope
 dsh plugin --profile <profile> add link:/absolute/path/to/dsh-subagent-model-scope
 ```
 
-要求 DSH **0.2.2-rc.5 及以上、0.3.0 以下**。运行时版本不在此范围时，DSH 会跳过本插件并给出诊断，而不是带着不兼容运行。
+要求 DSH **0.3.0-rc.2 及以上、0.4.0 以下**。运行时版本不在此范围时，DSH 会跳过本插件并给出诊断，而不是带着不兼容运行。
 
 装好后 **重启 DeepSeek Harness** 即可生效。
 
@@ -73,7 +73,7 @@ node scripts/check-install.mjs # 检查这个包能不能被 dsh 正常装载
 
 作用域生效顺序：**会话 > 工作区 > DSH 设置（实时）**；某层没配置就继承上一层，空数组等于「该层未配置」。
 
-> 「继承 DSH 设置」读的是设置页此刻的值，不是会话创建时的那份快照：DSH 里新增的模型会立刻可用，移除的模型会立刻失效。
+> 「继承 DSH 设置」读的是设置页此刻的值：DSH 里新增的模型会立刻可用，移除的模型会立刻失效。
 >
 > 「子智能体 → 模型选择」这个总开关**优先于任何作用域配置**：它在 DSH 里被关闭时，即使某个工作区/会话勾选了模型，也只能使用父会话自身的模型（`subagent`、`subagent_fork`、`workflow` 一视同仁）。
 
@@ -89,7 +89,7 @@ node scripts/check-install.mjs # 检查这个包能不能被 dsh 正常装载
 ## 工作原理（简述）
 
 1. **Host 半侧**在根 context 上注册一个 `tools.guard()`。每次工具调用前，guard 用会话 id / cwd 反查作用域配置，命中且越界就返回拒绝理由。
-2. **接管同名工具**：已有会话的模型白名单在创建时就已冻结在会话日志，而 guard 只能否决、不能放宽。为此插件在 `agent.ctx` 注册同名的 `subagent` / `list_subagent_models`，把冻结的策略换成按实时配置求值的策略——这样才能让已存在的会话用上新清单（前提是这些模型已在「插件 → 子智能体 → 模型选择」里放行，那是天花板）。
+2. **接管同名工具**：DSH 0.3 的「子智能体 → 模型选择」是全局的实时设置；插件在 `agent.ctx` 注册同名的 `subagent` / `list_subagent_models`，把按工作区 / 会话求值的规则叠加到全局设置之上（全局设置仍是天花板）。接管定义自带 0.3.0 的 `guidance` / `host: independent`，并按上游语义处理默认子代理模型与空字符串路由字段。
 3. **Client 半侧**是设置分区，所有写入走 `configForms`，写入的正是插件自己的 namespace。
 
 诊断日志默认写到 `~/.dsh/subagent-model-scope.log`，每行以 UTC 时间戳开头，排障时先看它。
@@ -98,8 +98,8 @@ node scripts/check-install.mjs # 检查这个包能不能被 dsh 正常装载
 
 - `@deepseek-ai/schemastery` 由 DSH 提供（不在本包依赖里）。**直接用普通 Node 跑 `npm test` 时它解析不到，插件会导出 `Config = undefined`**——设置页读不到配置、无法保存，但 guard 与工具接管不受影响。这是测试环境的行为，装进 DSH 后不会出现。
 - 会话被**取消归档**后，其配置已在归档时清理，需要重新配置。
-- 判定「已有会话的允许集合」依赖 DSH 上游的事件格式，DSH 大版本变更后需要复核。
-- 插件在 Host 侧接管了同名工具与两段 system prompt，DSH 上游改动这两处时需要同步更新。
+- Host 侧接管副本跟随 DSH 0.3.0-rc.2 的 `tool-subagent` 规则；DSH 大版本变更后需要复核这些内部契约。
+- 插件在 Host 侧接管了同名工具并注册 `tool:subagent` guidance 与 `tool:subagent:depth` context，DSH 上游改动这些接口时需要同步更新。
 
 ## 许可
 

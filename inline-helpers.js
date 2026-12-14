@@ -311,6 +311,8 @@ export function defineTool(options) {
   const tool = {
     name: options.name,
     description: options.description,
+    ...options.host === undefined ? {} : { host: options.host },
+    ...options.guidance === undefined ? {} : { guidance: options.guidance },
     parameters,
     output: {
       schema: outputSchema,

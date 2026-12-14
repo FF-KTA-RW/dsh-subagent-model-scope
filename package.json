@@ -1,6 +1,6 @@
 {
   "name": "dsh-subagent-model-scope",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Per-workspace and per-session allow-lists for DSH subagent model selection, applied immediately to existing sessions.",
   "type": "module",
   "license": "MIT",
@@ -22,7 +22,7 @@
     "allow-list"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.3.0-0",
+    "dsh": ">=0.3.0-rc.2 <0.4.0-0",
     "node": ">=20"
   },
   "peerDependencies": {
@@ -67,7 +67,7 @@
     }
   },
   "scripts": {
-    "test": "node --check index.js && node --check takeover.js && node --check inline-helpers.js && node --check scope-policy.js && node --check archive-sweep.js && node --check client.js && node test/scope-policy.test.mjs && node test/archive-sweep.test.mjs && node test/host-half.mjs && node test/inherit.test.mjs && node test/check-install.test.mjs",
+    "test": "node --check index.js && node --check takeover.js && node --check inline-helpers.js && node --check scope-policy.js && node --check archive-sweep.js && node --check client.js && node test/scope-policy.test.mjs && node test/archive-sweep.test.mjs && node test/host-half.mjs && node test/inherit.test.mjs && node test/check-install.test.mjs && node test/compat-030.test.mjs && node test/client-static.test.mjs",
     "check-install": "node scripts/check-install.mjs"
   }
 }

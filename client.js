@@ -345,7 +345,7 @@ window.__ModuleLoader__.load({
         let live = true
         let timer
         let attempts = 0
-        // `remote.session.modelCatalog()` answers with a RemoteResult envelope,
+        // `remote.models.catalog()` answers with a RemoteResult envelope,
         // not a bare catalog: a transport or provider failure arrives as
         // `{ ok: false, error }` instead of a rejection.
         const settle = (response) => {
@@ -360,7 +360,7 @@ window.__ModuleLoader__.load({
               return
             }
             setCatalog({ groups: [] })
-            setCatalogError('模型目录服务不可用（remote.session 未挂载）')
+            setCatalogError('模型目录服务不可用（remote.models 未挂载）')
             return
           }
           if (response.ok === true) {
@@ -892,19 +892,19 @@ window.__ModuleLoader__.load({
     // and the display names come from the same catalog the model selector reads.
     // Nothing here can change a selection.
 
-    /** Ask the Host for its model catalog, through whichever gateway is mounted. */
+    /** Ask the Host for its model catalog through the 0.3.0 `models` Remote namespace. */
     const requestCatalog = (resolve) => {
-      const direct = resolve('remote.session')
-      if (direct !== undefined && typeof direct.modelCatalog === 'function') return direct.modelCatalog()
+      const direct = resolve('remote.models')
+      if (direct !== undefined && typeof direct.catalog === 'function') return direct.catalog()
       const gateway = resolve('remote')
-      let session
+      let models
       try {
-        session = gateway?.session
+        models = gateway?.models
       } catch {
-        session = undefined
+        models = undefined
       }
-      if (session === undefined || typeof session.modelCatalog !== 'function') return undefined
-      return session.modelCatalog()
+      if (models === undefined || typeof models.catalog !== 'function') return undefined
+      return models.catalog()
     }
 
     /**
@@ -1035,7 +1035,7 @@ window.__ModuleLoader__.load({
       }
 
       // The gateway installs one traced service per Remote namespace, keyed
-      // `remote.<namespace>`, so `remote.session` is its own service rather than a
+      // `remote.<namespace>`, so `remote.models` is its own service rather than a
       // property of the `remote` gateway. `requestCatalog` tries the namespace
       // service first and falls back to the gateway's own accessor.
       const loadCatalog = () => requestCatalog(resolve)
@@ -1119,7 +1119,7 @@ window.__ModuleLoader__.load({
     }
 
     // Only `slots` is a hard dependency: the page must still render on a host
-    // that has not mounted the Remote gateway yet. `remote.session` is looked
+    // that has not mounted the Remote gateway yet. `remote.models` is looked
     // up lazily by service key (see `loadCatalog`) and degrades to a stated
     // reason instead of leaving the bundle pending.
     return { name: NS, inject: ['slots'], apply }

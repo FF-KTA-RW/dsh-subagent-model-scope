@@ -9,7 +9,7 @@
  * Three shapes are covered, because they are three different decisions:
  *   - row present, selection on   -> the live allow-list decides
  *   - row present, selection off  -> only the parent route may be requested
- *   - row unreachable             -> no opinion; upstream's frozen policy stays
+ *   - row unreachable             -> only the parent route is left (0.3.0 has no frozen policy)
  *
  * Run from anywhere:  node test/inherit.test.mjs
  */
@@ -73,19 +73,10 @@ function makeAgent(frozen) {
 }
 
 const signal = { throwIfAborted() {}, aborted: false }
-const frozenPolicyFor = (session) => {
-  for (const event of session.ownEvents()) {
-    if (event.type !== 'subagent/model-selection-policy') continue
-    return event.data.allowedModels.length === 0 ? undefined : event.data.allowedModels
-  }
-  return undefined
-}
-
 function tools(ctx, pluginConfig) {
   const options = {
     config: { provider: 'spawn', toolName: 'subagent' },
     helpers,
-    frozenPolicyFor,
     policyFor: (agent) => policyForScope(ctx, pluginConfig, agent.session, undefined),
     onDiagnostic: () => {},
   }
@@ -169,14 +160,18 @@ const delegate = (ctx, agent, route, pluginConfig) => tools(ctx, pluginConfig).d
 // 4. row unreachable: no opinion, upstream's frozen policy stays authoritative
 {
   const ctx = makeCtx({ found: false })
-  const agent = makeAgent([A])
+  // 0.3.0 no longer reads this old event; it must not widen an unreachable setting.
+  const agent = makeAgent([B])
   await check('an unreachable settings row means no opinion', () => {
     assert.equal(policyForScope(ctx, undefined, agent.session, undefined), undefined)
   })
-  await check('an unreachable settings row falls back to the frozen Session policy', async () => {
+  await check('an unreachable settings row leaves only the parent route (old frozen event ignored)', async () => {
     const out = await tools(ctx).discovery.execute({ provider: 'p' }, { agent, signal })
     assert.match(out, /model-a/)
     assert.doesNotMatch(out, /model-b/)
+  })
+  await check('an unreachable settings row refuses another explicit route', async () => {
+    await assert.rejects(delegate(ctx, agent, B), /not allowed for this Session/)
   })
 }
 
