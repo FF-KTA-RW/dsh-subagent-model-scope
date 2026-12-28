@@ -42,7 +42,7 @@ import {
 import {
   defineTool,
   delegationDepthOf,
-  parentAgentOptionsForDelegation,
+  parentModelSelection,
 } from './inline-helpers.js'
 
 import { createDelegationTool, createDiscoveryTool, installInAgent } from './takeover.js'
@@ -145,7 +145,7 @@ try {
  * a throwaway comparison script kept outside this repository (schemas, validation
  * wording, concurrency classification, and depth arithmetic).
  */
-const helpers = { defineTool, parentAgentOptionsForDelegation, delegationDepthOf }
+const helpers = { defineTool, parentModelSelection, delegationDepthOf }
 
 const RouteShape = z === undefined || typeof z.object !== 'function'
   ? undefined
@@ -217,18 +217,32 @@ function pathKey(path) {
 }
 
 /**
- * Resolve the Workspace owning a Session's working directory.
+ * Resolve the Workspace owning a Session.
  *
- * A Session header has no Workspace id (only `cwd`), so ownership is matched by
- * path. `workspaceRegistry.list()` is synchronous, which a guard requires: the
- * whole guard runs inside `checkGuards()` with no await point. The list is
- * small and re-read per call, so Workspace renames/moves take effect at once.
+ * DSH 0.4 removed `Workspace.path`: a Workspace owns an environment's
+ * directories, several Workspaces may share a directory and a Session follows
+ * the Workspace that accounts its id in `Workspace.sessionIds`. DSH 0.3.x
+ * already exposes that same field (then a cwd-checked candidate account), so
+ * membership is tried first on both lines. Matching `workspace.path` against
+ * the Session cwd stays as a fallback only when a Workspace still exposes that
+ * old property; a 0.4 Workspace does not, so the fallback cannot pick the wrong
+ * one of two shared-directory workspaces.
+ *
+ * A 0.4 subagent child is not itself in a Workspace's sessionIds; follow its
+ * parentSession lineage to the first ancestor a Workspace accounts (upstream's
+ * forkWorkspace uses sessionQuery.traceSession for the same rule). The guard is
+ * synchronous, so the live SessionStore's get() supplies the ancestors.
+ *
+ * `workspaceRegistry.list()` is synchronous, which a guard requires: the whole
+ * guard runs inside `checkGuards()` with no await point. The list is small and
+ * re-read per call, so Workspace membership / path changes take effect at once.
  * @param {any} ctx
- * @param {string | undefined} cwd
+ * @param {string | undefined} sessionId the calling Session's id.
+ * @param {string | undefined} cwd the Session cwd, for the 0.3 fallback.
+ * @param {any} [session] the calling session object, when the caller already has it.
  * @returns {string | undefined}
  */
-function workspaceIdFor(ctx, cwd) {
-  if (typeof cwd !== 'string' || cwd.trim() === '') return undefined
+function workspaceIdFor(ctx, sessionId, cwd, session) {
   let registry
   try {
     registry = ctx.get('workspaceRegistry')
@@ -243,6 +257,44 @@ function workspaceIdFor(ctx, cwd) {
     return undefined
   }
   if (!Array.isArray(list)) return undefined
+
+  const memberWorkspace = (id) => {
+    if (typeof id !== 'string' || id === '') return undefined
+    for (const workspace of list) {
+      if (workspace === null || typeof workspace !== 'object') continue
+      if (!Array.isArray(workspace.sessionIds) || !workspace.sessionIds.includes(id)) continue
+      if (typeof workspace.id === 'string' && workspace.id !== '') return workspace.id
+    }
+    return undefined
+  }
+
+  if (typeof sessionId === 'string' && sessionId !== '') {
+    const direct = memberWorkspace(sessionId)
+    if (direct !== undefined) return direct
+
+    // 0.4 subagent / side children (and deeper descendants) are not accounted to
+    // a Workspace themselves. Follow parentSession to the first ancestor a
+    // Workspace accounts; upstream's asynchronous forkWorkspace does the same.
+    let sessions
+    try { sessions = ctx.get('sessions') } catch { sessions = undefined }
+    const lookup = (id) => {
+      if (sessions === undefined || sessions === null || typeof sessions.get !== 'function') return undefined
+      try { return sessions.get(id) } catch { return undefined }
+    }
+    const visited = new Set([sessionId])
+    // Callers already hold the Session; fall back to the live store when they do not.
+    let current = session?.header?.id === sessionId ? session : lookup(sessionId)
+    while (current !== undefined && current !== null) {
+      const parentId = current.header?.parentSession
+      if (typeof parentId !== 'string' || parentId === '' || visited.has(parentId)) break
+      visited.add(parentId)
+      const owner = memberWorkspace(parentId)
+      if (owner !== undefined) return owner
+      current = lookup(parentId)
+    }
+  }
+
+  if (typeof cwd !== 'string' || cwd.trim() === '') return undefined
   const target = pathKey(cwd)
   for (const workspace of list) {
     if (workspace === null || typeof workspace !== 'object') continue
@@ -357,9 +409,10 @@ function readUpstreamToolConfig(ctx) {
  */
 export function policyForScope(ctx, config, session, cwd) {
   const settings = readSettings(config)
+  const sessionId = typeof session?.header?.id === 'string' ? session.header.id : undefined
   const resolved = resolveScopeRoutes(settings, {
-    sessionId: typeof session?.header?.id === 'string' ? session.header.id : undefined,
-    workspaceId: workspaceIdFor(ctx, cwd ?? session?.header?.cwd),
+    sessionId,
+    workspaceId: workspaceIdFor(ctx, sessionId, cwd ?? session?.header?.cwd, session),
   })
   const upstream = readUpstreamSnapshot(ctx)
 
@@ -413,7 +466,7 @@ export function apply(ctx, config) {
 
   diagnose(`apply() entered; helpers=${JSON.stringify({
     defineTool: typeof helpers.defineTool,
-    parentAgentOptionsForDelegation: typeof helpers.parentAgentOptionsForDelegation,
+    parentModelSelection: typeof helpers.parentModelSelection,
     delegationDepthOf: typeof helpers.delegationDepthOf,
   })}`)
 
@@ -426,9 +479,10 @@ export function apply(ctx, config) {
       if (agent === undefined) return undefined
       const header = agent.session?.header
       const settings = readSettings(config)
+      const sessionId = typeof header?.id === 'string' ? header.id : undefined
       const resolved = resolveScopeRoutes(settings, {
-        sessionId: typeof header?.id === 'string' ? header.id : undefined,
-        workspaceId: workspaceIdFor(ctx, header?.cwd),
+        sessionId,
+        workspaceId: workspaceIdFor(ctx, sessionId, header?.cwd, agent.session),
       })
       // The DSH switch is global and outranks every scope: with model selection
       // switched off there, no delegation may name a child route — including the

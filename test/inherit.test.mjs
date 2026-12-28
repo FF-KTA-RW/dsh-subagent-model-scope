@@ -24,11 +24,11 @@ const here = dirname(fileURLToPath(import.meta.url))
 const packageRoot = resolve(here, '..')
 const { policyForScope, readUpstreamSnapshot } = await import(pathToFileURL(join(packageRoot, 'index.js')).href)
 const { createDiscoveryTool, createDelegationTool } = await import(pathToFileURL(join(packageRoot, 'takeover.js')).href)
-const { defineTool, parentAgentOptionsForDelegation, delegationDepthOf } = await import(pathToFileURL(join(packageRoot, 'inline-helpers.js')).href)
+const { defineTool, parentModelSelection, delegationDepthOf } = await import(pathToFileURL(join(packageRoot, 'inline-helpers.js')).href)
 
 const A = { provider: 'p', model: 'model-a' }
 const B = { provider: 'p', model: 'model-b' }
-const helpers = { defineTool, parentAgentOptionsForDelegation, delegationDepthOf }
+const helpers = { defineTool, parentModelSelection, delegationDepthOf }
 
 /** A ctx exposing the live settings row, the LLM and the subagent services. */
 function makeCtx({ found = true, enabled = true, routes = [], workspaces = [] } = {}) {
@@ -63,13 +63,14 @@ function makeCtx({ found = true, enabled = true, routes = [], workspaces = [] } 
 }
 
 /** A Session whose log froze the allow-list at creation. */
-function makeAgent(frozen) {
+function makeAgent(frozen, selection = A) {
   const session = {
     header: { id: 's1', cwd: '/work/Alpha' },
+    // Deliberately stale: a model switch records a new selection before the next request header.
     requestHeader: () => ({ config: { provider: 'p', model: 'model-a' } }),
     ownEvents: () => (frozen === undefined ? [] : [{ type: 'subagent/model-selection-policy', data: { allowedModels: frozen } }]),
   }
-  return { name: 'lead', session, options: { provider: 'p', model: 'model-a' } }
+  return { name: 'lead', session, model: { current: () => selection }, options: { provider: 'p', model: 'model-a' } }
 }
 
 const signal = { throwIfAborted() {}, aborted: false }
@@ -154,6 +155,22 @@ const delegate = (ctx, agent, route, pluginConfig) => tools(ctx, pluginConfig).d
   })
   await check('selection off refuses another route', async () => {
     await assert.rejects(delegate(ctx, agent, B), /not allowed for this Session/)
+  })
+}
+
+// 3b. The parent route is Agent.model.current(), not the last request header.
+//     A model switch records its selection before the next request header exists.
+{
+  const ctx = makeCtx({ enabled: false, routes: [A, B] })
+  const agent = makeAgent([A], B) // requestHeader still says A; model.current() is pending B
+  await check('a pending parent selection is used instead of the last request header', async () => {
+    assert.deepEqual(parentModelSelection(agent), B)
+    const out = await tools(ctx).discovery.execute({ provider: 'p' }, { agent, signal })
+    assert.match(out, /model-b/)
+    assert.doesNotMatch(out, /model-a/)
+  })
+  await check('a pending parent selection is accepted as the only route when selection is off', async () => {
+    assert.deepEqual(await delegate(ctx, agent, B), { kind: 'activation', name: 'child-agent' })
   })
 }
 

@@ -57,7 +57,7 @@ const WORKSPACES = [
  * Build the smallest ctx the plugin touches: `effect`, `tools.guard`,
  * `get('workspaceRegistry')`, `logger`.
  */
-function makeCtx(upstream) {
+function makeCtx(upstream, workspaces = WORKSPACES) {
   const guards = []
   const effects = []
   // A reachable upstream settings row, in the shape configEditor.entries() yields.
@@ -81,7 +81,7 @@ function makeCtx(upstream) {
     },
     get(name) {
       if (name === 'workspaceRegistry') {
-        return { list: () => WORKSPACES }
+        return { list: () => workspaces }
       }
       if (name === 'configEditor') {
         return { entries: () => entries }
@@ -122,8 +122,8 @@ function exec(name, args, sessionId, cwd) {
   return { name, arguments: args, agent: { session: { header: { id: sessionId, cwd } } } }
 }
 
-async function load(config, upstream) {
-  const { ctx, guards } = makeCtx(upstream)
+async function load(config, upstream, workspaces) {
+  const { ctx, guards } = makeCtx(upstream, workspaces)
   plugin.apply(ctx, config)
   assert.equal(guards.length, 1, 'apply() must register exactly one guard')
   return guards[0]
@@ -236,6 +236,36 @@ check('Config is either a schema or explicitly absent', () => {
   })
   check('workspace limit leaves another workspace alone', () => {
     assert.equal(guard(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Beta'))), undefined)
+  })
+}
+
+// 6b. DSH 0.4 Workspace ownership: sessionIds, not cwd; 0.3 path fallback stays
+{
+  // 0.4 Workspace has no path; several Workspaces may share a directory and a
+  // Session belongs to the Workspace that accounts its id.
+  const WORKSPACES_040 = [
+    { id: 'ws-alpha', title: 'Alpha', defaultEnvironmentId: 'env-alpha', sessionIds: ['s1'] },
+    { id: 'ws-beta', title: 'Beta', defaultEnvironmentId: 'env-beta', sessionIds: ['s2'] },
+  ]
+  const byMembership = await load(
+    plainConfig({ workspaces: { 'ws-alpha': [{ provider: 'a', model: 'b' }] } }),
+    undefined,
+    WORKSPACES_040,
+  )
+  check('0.4 workspace membership applies without a cwd path match', () => {
+    const denial = byMembership(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Beta')))
+    assert.match(denial.reason, /ws-alpha/)
+  })
+  check('0.4 workspace membership leaves other sessions alone', () => {
+    assert.equal(byMembership(exec('subagent', { provider: 'x', model: 'y' }, 's2', wsPath('Alpha'))), undefined)
+  })
+  const legacyFallback = await load(
+    plainConfig({ workspaces: { 'ws-alpha': [{ provider: 'a', model: 'b' }] } }),
+    undefined,
+    [{ id: 'ws-alpha', path: wsPath('Alpha'), sessionIds: ['another-session'] }],
+  )
+  check('0.3 cwd fallback still applies when a Workspace lists another session', () => {
+    assert.match(legacyFallback(exec('subagent', { provider: 'x', model: 'y' }, 's1', wsPath('Alpha'))).reason, /ws-alpha/)
   })
 }
 

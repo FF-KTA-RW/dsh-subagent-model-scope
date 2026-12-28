@@ -26,8 +26,10 @@
  *   validation mirrors `validateJsonSchemaValue` in `dsh-tools/src/json-schema.ts`
  *   for that same subset, including its diagnostic wording and its ordering
  *   (schema property order, then undeclared properties).
- * - `parentAgentOptionsForDelegation` and `delegationDepthOf` are verbatim from
- *   `dsh-subagent/lib/index.js`.
+ * - `delegationDepthOf` is verbatim from `dsh-subagent/lib/index.js`.
+ * - `parentModelSelection` calls the public `Agent.model.current()` API, which
+ *   exists from 0.3.0-rc.2 on; 0.4 removed `parentAgentOptionsForDelegation`
+ *   and switched the upstream tool to the same method.
  */
 
 /**
@@ -342,29 +344,18 @@ export function defineTool(options) {
 }
 
 /**
- * The parent route a delegated child falls back to.
+ * The parent's current model selection.
  *
- * Verbatim from `dsh-subagent/lib/index.js`: prefer the live request config over
- * the Agent's creation-time options, because the user may have switched routes
- * since.
+ * DSH 0.4 removed `parentAgentOptionsForDelegation` and switched the upstream
+ * tool to the public `Agent.model.current()` API; DSH 0.3.0-rc.2 already has
+ * that method. It returns the pending choice recorded by a model switch before
+ * the next request (or the last used one), and undefined when the parent has no
+ * complete selection.
  * @param {object} parent
- * @returns {Record<string, unknown>}
+ * @returns {Readonly<{ provider: string, model: string, reasoningEffort?: string }> | undefined}
  */
-export function parentAgentOptionsForDelegation(parent) {
-  const requestConfig = parent.session.requestHeader()?.config
-  if (requestConfig === undefined) return { ...parent.options }
-  const {
-    provider: _createdProvider,
-    model: _createdModel,
-    reasoningEffort: _createdReasoningEffort,
-    ...createdOptions
-  } = parent.options
-  return {
-    ...createdOptions,
-    provider: requestConfig.provider,
-    model: requestConfig.model,
-    ...requestConfig.reasoningEffort === undefined ? {} : { reasoningEffort: requestConfig.reasoningEffort },
-  }
+export function parentModelSelection(parent) {
+  return parent.model.current()
 }
 
 /**

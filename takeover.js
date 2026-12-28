@@ -10,8 +10,10 @@
  * global. It has no per-workspace or per-session narrowing. This module shadows
  * the upstream `subagent` and `list_subagent_models` definitions in each Agent's
  * own scope and evaluates the plugin scope before falling back to the Host
- * allow-list. The copies track 0.3.0-rc.2 upstream: live allowedRoutes /
- * defaultRoute, route-field normalization, `guidance` and `host: independent`.
+ * allow-list. The copies track the 0.3.0-rc.2 upstream contract plus its
+ * 0.4.0-rc.1 change: live allowedRoutes / defaultRoute, route-field normalization,
+ * `guidance`, `host: independent`, and `parent.model.current()` as the parent
+ * selection source.
  *
  * `ctx.subagents.startActivation()` itself validates nothing but provider,
  * capabilities, depth and a live parent, so a tool that does its own validation
@@ -27,10 +29,10 @@
  * assembly, route preflight and activation keep upstream semantics: the pieces
  * that upstream does not export from its built entry point are reproduced here
  * function-for-function from `src/index.ts` and `src/model-selection.ts`, and the
- * pieces it does export (`parentAgentOptionsForDelegation`, `delegationDepthOf`,
- * `defineTool`) are injected by the caller.
+ * helpers it exposes through this plugin (`parentModelSelection`,
+ * `delegationDepthOf`, `defineTool`) are injected by the caller.
  *
- * A Scope with no plugin-level allow-list keeps behaving like 0.3.0 upstream:
+ * A Scope with no plugin-level allow-list keeps behaving like 0.3.x / 0.4 upstream:
  * this module then reads the same live Host setting.
  *
  * This file deliberately has no static import of any `@deepseek-ai/*` package.
@@ -129,9 +131,9 @@ function scopeLabel(policy) {
  * When this plugin owns the policy the message names the Scoped allow-list, so
  * the model can pick a usable route on the next attempt instead of guessing.
  */
-export function assertAllowedModelSelection(policy, parentOptions, route) {
+export function assertAllowedModelSelection(policy, parentSelection, route) {
   const allowed = policy === undefined
-    ? route.provider === parentOptions.provider && route.model === parentOptions.model
+    ? route.provider === parentSelection?.provider && route.model === parentSelection?.model
     : policy.routes.some(candidate => candidate.provider === route.provider && candidate.model === route.model)
   if (allowed) return
 
@@ -148,7 +150,7 @@ export function assertAllowedModelSelection(policy, parentOptions, route) {
  * Resolve the child `agentOptions` for one call.
  * Mirrors upstream `requestedAgentOptions`.
  */
-export function requestedAgentOptions(configured, request, enabled, policy, parentOptions) {
+export function requestedAgentOptions(configured, request, enabled, policy, parentSelection) {
   if (!hasDelegationModelRequest(request)) return configured
   if (!enabled) throw new Error('child model selection is disabled for this tool instance')
   assertNonEmptyText(request.provider, 'provider')
@@ -160,7 +162,7 @@ export function requestedAgentOptions(configured, request, enabled, policy, pare
     }
     throw new Error('child LLM `reasoning_effort` requires both `provider` and `model`; supply both or omit all three fields')
   }
-  assertAllowedModelSelection(policy, parentOptions, { provider: request.provider, model: request.model })
+  assertAllowedModelSelection(policy, parentSelection, { provider: request.provider, model: request.model })
   return {
     ...configured,
     provider: request.provider,
@@ -173,15 +175,15 @@ export function requestedAgentOptions(configured, request, enabled, policy, pare
  * Ask the LLM service to confirm the route resolves before an agent is created.
  * Mirrors upstream `preflightChildLlmRoute`.
  */
-export async function preflightChildLlmRoute(llm, parentOptions, requested, signal, inheritParentReasoningEffort = true) {
-  const provider = requested?.provider ?? parentOptions.provider
-  const model = requested?.model ?? parentOptions.model
+export async function preflightChildLlmRoute(llm, parentSelection, requested, signal, inheritParentReasoningEffort = true) {
+  const provider = requested?.provider ?? parentSelection?.provider
+  const model = requested?.model ?? parentSelection?.model
   if (provider === undefined || model === undefined) {
     throw new Error('cannot select child LLM values without an effective provider and model')
   }
-  const routeChanged = provider !== parentOptions.provider || model !== parentOptions.model
+  const routeChanged = provider !== parentSelection?.provider || model !== parentSelection?.model
   const reasoningEffort = requested?.reasoningEffort
-    ?? (inheritParentReasoningEffort && !routeChanged ? parentOptions.reasoningEffort : undefined)
+    ?? (inheritParentReasoningEffort && !routeChanged ? parentSelection?.reasoningEffort : undefined)
   await llm.resolveCallConfig({
     provider,
     model,
@@ -242,15 +244,15 @@ export class PresetSelection {
  *   `allowedAgentPresets`).
  * @param {(agent: object) => { routes: object[], source: string, key: string, ceiling: object[] | undefined } | undefined} options.policyFor
  *   Effective allow-list for a calling agent; `undefined` means "no plugin-level
- *   limit", in which case the 0.3.0 Host setting applies (only the parent route
+ *   limit", in which case the live DSH Host setting applies (only the parent route
  *   may be selected when the Host setting is unavailable).
- * @param {object} options.helpers - `{ defineTool, parentAgentOptionsForDelegation }`.
+ * @param {object} options.helpers - `{ defineTool, parentModelSelection }`.
  * @param {() => void} [options.onDiagnostic]
  * @returns {object} ToolDefinition
  */
 export function createDelegationTool(ctx, options) {
   const { config, policyFor, helpers } = options
-  const { defineTool, parentAgentOptionsForDelegation } = helpers
+  const { defineTool, parentModelSelection } = helpers
   const toolName = config.toolName ?? 'subagent'
   const presets = new PresetSelection(config)
   const report = options.onDiagnostic ?? (() => {})
@@ -345,7 +347,7 @@ export function createDelegationTool(ctx, options) {
       const providerRouteDefaults = provider.agentRouteDefaults
       const agentPreset = presets.resolve(args)
       const modelRequest = delegationModelRequest(args)
-      const parentOptions = parentAgentOptionsForDelegation(parent)
+      const parentSelection = parentModelSelection(parent)
 
       // The single behavioural difference from upstream: the baseline is the
       // plugin's live per-Scope allow-list (already intersected with the live
@@ -364,15 +366,15 @@ export function createDelegationTool(ctx, options) {
           // The live DSH settings have model selection switched off, so a child
           // may only run on the parent's own route.
           ? {
-            routes: parentOptions.provider === undefined || parentOptions.model === undefined
+            routes: parentSelection?.provider === undefined || parentSelection?.model === undefined
               ? []
-              : [{ provider: parentOptions.provider, model: parentOptions.model }],
+              : [{ provider: parentSelection.provider, model: parentSelection.model }],
             source: scoped.source,
             key: scoped.key,
           }
           : { routes: scoped.routes, source: scoped.source, key: scoped.key }
 
-      // DSH 0.3.0's Host default child route. It only replaces parent
+      // DSH 0.3.0+ Host default child route. It only replaces parent
       // inheritance: a provider's agentRouteDefaults or tool agentOptions win.
       const settingsRoute = hasDelegationModelRequest(modelRequest)
         ? undefined
@@ -395,7 +397,7 @@ export function createDelegationTool(ctx, options) {
         modelRequest,
         true,
         modelSelectionPolicy,
-        parentOptions,
+        parentSelection,
       )
 
       if (provider.continuable !== true && requiresRoutePreflight) {
@@ -406,7 +408,7 @@ export function createDelegationTool(ctx, options) {
         const inheritParentReasoningEffort = providerRouteDefaults === undefined
           && !hasDelegationModelRequest(modelRequest)
           && settingsRoute === undefined
-        await preflightChildLlmRoute(llm, parentOptions, requested, exec.signal, inheritParentReasoningEffort)
+        await preflightChildLlmRoute(llm, parentSelection, requested, exec.signal, inheritParentReasoningEffort)
         if (subagents.getProvider(config.provider) !== provider) {
           throw new Error(`subagent provider "${config.provider}" changed while resolving the child LLM route; retry the delegation`)
         }
@@ -447,7 +449,7 @@ export function createDelegationTool(ctx, options) {
  * @returns {object} ToolDefinition
  */
 export function createDiscoveryTool(ctx, options) {
-  const { defineTool, parentAgentOptionsForDelegation } = options.helpers
+  const { defineTool, parentModelSelection } = options.helpers
   const { policyFor } = options
 
   /**
@@ -466,23 +468,23 @@ export function createDiscoveryTool(ctx, options) {
       if (scoped.selectionEnabled === false) {
         // Model selection is switched off in the live DSH settings: advertise the
         // parent route only, and say that explicit selection is unavailable.
-        const parentOptions = parentAgentOptionsForDelegation(agent)
-        if (parentOptions?.provider === undefined || parentOptions?.model === undefined) {
+        const parentSelection = parentModelSelection(agent)
+        if (parentSelection?.provider === undefined || parentSelection?.model === undefined) {
           throw new Error('cannot discover child LLM routes without a parent provider and model')
         }
         return {
-          routes: [{ provider: parentOptions.provider, model: parentOptions.model }],
+          routes: [{ provider: parentSelection.provider, model: parentSelection.model }],
           selectionEnabled: false,
         }
       }
       return { routes: scoped.routes, selectionEnabled: true }
     }
-    const parentOptions = parentAgentOptionsForDelegation(agent)
-    if (parentOptions?.provider === undefined || parentOptions?.model === undefined) {
+    const parentSelection = parentModelSelection(agent)
+    if (parentSelection?.provider === undefined || parentSelection?.model === undefined) {
       throw new Error('cannot discover child LLM routes without a parent provider and model')
     }
     return {
-      routes: [{ provider: parentOptions.provider, model: parentOptions.model }],
+      routes: [{ provider: parentSelection.provider, model: parentSelection.model }],
       selectionEnabled: false,
     }
   }
@@ -588,8 +590,11 @@ export function createDiscoveryTool(ctx, options) {
       if (efforts.length === 0) {
         return `${heading}\nReasoning efforts: (this model declares none)\n\n${howToDelegate}`
       }
-      const list = efforts.map(effort => (effort === defaultEffort ? `${effort} (default)` : effort)).join(', ')
-      return `${heading}\nReasoning efforts: ${list}\n\nPass \`reasoning_effort\` alongside \`provider\` and \`model\`.`
+      const list = efforts.map((effort) => {
+        const label = `${effort.id}${effort.id === defaultEffort ? ' (default)' : ''} — ${effort.name}`
+        return effort.description === undefined ? label : `${label}: ${effort.description}`
+      }).join('\n')
+      return `${heading}\nReasoning efforts:\n${list}\n\nPass \`reasoning_effort\` alongside \`provider\` and \`model\`.`
     },
   })
 }
@@ -600,7 +605,7 @@ export function createDiscoveryTool(ctx, options) {
  *
  * Registrations made through `agent.ctx` land in that Agent's layer, which wins
  * over the global tool of the same name, and unwind when the Agent is disposed.
- * DSH 0.3.0 registers each ToolDefinition.guidance's section inside
+ * DSH 0.3.0+ registers each ToolDefinition.guidance's section inside
  * ToolsService.register(); `systemPrompt.context()` follows the same
  * scoped-shadow rule for the depth hint, so these replace upstream's
  * contributions instead of duplicating them.
@@ -646,7 +651,7 @@ export function installInAgent(agent, definitions, options) {
   }
 
   try {
-    // DSH 0.3.0 registers the delegation guidance from ToolDefinition.guidance
+    // DSH 0.3.0+ registers the delegation guidance from ToolDefinition.guidance
     // inside ToolsService; it resolves visibility against scoped registrations
     // (works for both the native and the PTC root). The depth context below
     // keeps the upstream name, so this Agent-scoped entry shadows upstream's.

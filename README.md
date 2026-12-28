@@ -33,7 +33,7 @@ dsh plugin --profile <profile> add dsh-subagent-model-scope
 dsh plugin --profile <profile> add link:/absolute/path/to/dsh-subagent-model-scope
 ```
 
-要求 DSH **0.3.0-rc.2 及以上、0.4.0 以下**。运行时版本不在此范围时，DSH 会跳过本插件并给出诊断，而不是带着不兼容运行。
+要求 DSH **0.3.0-rc.2 ～ 0.3.0-rc.5**，或 **0.4.0-rc.1 起、0.5.0 以下**。运行时版本不在此范围时，DSH 会跳过本插件并给出诊断，而不是带着不兼容运行。
 
 装好后 **重启 DeepSeek Harness** 即可生效。
 
@@ -88,8 +88,8 @@ node scripts/check-install.mjs # 检查这个包能不能被 dsh 正常装载
 
 ## 工作原理（简述）
 
-1. **Host 半侧**在根 context 上注册一个 `tools.guard()`。每次工具调用前，guard 用会话 id / cwd 反查作用域配置，命中且越界就返回拒绝理由。
-2. **接管同名工具**：DSH 0.3 的「子智能体 → 模型选择」是全局的实时设置；插件在 `agent.ctx` 注册同名的 `subagent` / `list_subagent_models`，把按工作区 / 会话求值的规则叠加到全局设置之上（全局设置仍是天花板）。接管定义自带 0.3.0 的 `guidance` / `host: independent`，并按上游语义处理默认子代理模型与空字符串路由字段。
+1. **Host 半侧**在根 context 上注册一个 `tools.guard()`。每次工具调用前，guard 用会话 id 查作用域配置：0.4 按 `Workspace.sessionIds` 判断工作区归属，0.3 旧字段 `workspace.path` 的 cwd 匹配作回退。命中且越界就返回拒绝理由。
+2. **接管同名工具**：DSH 0.3 的「子智能体 → 模型选择」是全局的实时设置；插件在 `agent.ctx` 注册同名的 `subagent` / `list_subagent_models`，把按工作区 / 会话求值的规则叠加到全局设置之上（全局设置仍是天花板）。接管定义沿用 0.3 / 0.4 共有的 `guidance` / `host: independent`；0.4 的工作区归属改读 `Workspace.sessionIds`（子代理子会话沿 `parentSession` 继承创建者的工作区）、父路由改读 `Agent.model.current()`，并保留 0.3 的旧形态回退。默认子代理模型与空字符串路由字段按上游语义处理。
 3. **Client 半侧**是设置分区，所有写入走 `configForms`，写入的正是插件自己的 namespace。
 
 诊断日志默认写到 `~/.dsh/subagent-model-scope.log`，每行以 UTC 时间戳开头，排障时先看它。
@@ -98,8 +98,9 @@ node scripts/check-install.mjs # 检查这个包能不能被 dsh 正常装载
 
 - `@deepseek-ai/schemastery` 由 DSH 提供（不在本包依赖里）。**直接用普通 Node 跑 `npm test` 时它解析不到，插件会导出 `Config = undefined`**——设置页读不到配置、无法保存，但 guard 与工具接管不受影响。这是测试环境的行为，装进 DSH 后不会出现。
 - 会话被**取消归档**后，其配置已在归档时清理，需要重新配置。
-- Host 侧接管副本跟随 DSH 0.3.0-rc.2 的 `tool-subagent` 规则；DSH 大版本变更后需要复核这些内部契约。
+- Host 侧接管副本按 DSH 0.3.0-rc.2 与 0.4.0-rc.1 共有的 `tool-subagent` 契约编写；DSH 大版本变更后需要复核这些内部契约。
 - 插件在 Host 侧接管了同名工具并注册 `tool:subagent` guidance 与 `tool:subagent:depth` context，DSH 上游改动这些接口时需要同步更新。
+- DSH 0.4 的多级子代理工作区归属沿 `parentSession` 的 live SessionStore 查找祖先；若重启后只恢复孙会话、中间子会话不在 live store，祖先链会断并回落 DSH 全局设置（尚未接入完整的异步祖先查询）。
 
 ## 许可
 

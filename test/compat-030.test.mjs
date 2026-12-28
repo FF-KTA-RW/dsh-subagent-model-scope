@@ -46,6 +46,7 @@ function makeAgent() {
       requestHeader: () => ({ config: { provider: 'p', model: 'model-a' } }),
     },
     options: { provider: 'p', model: 'model-a' },
+    model: { current: () => ({ provider: 'p', model: 'model-a' }) },
   }
 }
 
@@ -90,9 +91,9 @@ function buildTools(ctx, policyFor) {
   }
 }
 
-await check('package.json declares 0.3.0-rc.2 as the supported runtime line', () => {
-  assert.equal(pkg.version, '0.2.0')
-  assert.equal(pkg.engines.dsh, '>=0.3.0-rc.2 <0.4.0-0')
+await check('package.json declares both supported runtime lines and the 0.2.1 version', () => {
+  assert.equal(pkg.version, '0.2.1')
+  assert.equal(pkg.engines.dsh, '>=0.3.0-rc.2 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0')
 })
 await check('empty route fields are treated as omitted', () => {
   assert.equal(typeof takeover.delegationModelRequest, 'function')

@@ -34,7 +34,7 @@ Or install a local checkout while developing:
 dsh plugin --profile <profile> add link:/absolute/path/to/dsh-subagent-model-scope
 ```
 
-Requires DSH **0.3.0-rc.2 or newer, below 0.4.0**. Outside that range DSH skips the plugin with a diagnostic rather than running it.
+Requires DSH **0.3.0-rc.2 through 0.3.0-rc.5**, or **0.4.0-rc.1 up to (not including) 0.5.0**. Outside that range DSH skips the plugin with a diagnostic rather than running it.
 
 **Restart DeepSeek Harness** after installing.
 
@@ -89,8 +89,8 @@ Effective order: **session > workspace > DSH settings (live)**; an unconfigured 
 
 ## How it works
 
-1. The **Host half** registers a `tools.guard()` on the root context. Before every tool call the guard resolves the scope from the session id / cwd: an unconfigured scope is left alone, and a configured one returns a denial reason when the requested route falls outside its allow-list.
-2. **It also takes over the tools themselves.** DSH 0.3's **Plugins → Subagents → Model selection** is a global live setting. The plugin registers same-named `subagent` / `list_subagent_models` in `agent.ctx` so the per-workspace / per-session rule is applied on top of that global ceiling. The replacements carry the 0.3.0 `guidance` / `host: independent` fields and follow upstream's default child route and empty-string route-field handling.
+1. The **Host half** registers a `tools.guard()` on the root context. Before every tool call the guard resolves the scope from the session id: DSH 0.4 uses `Workspace.sessionIds` for workspace ownership, with DSH 0.3's old `workspace.path` cwd match as the fallback. An unconfigured scope is left alone, and a configured one returns a denial reason when the requested route falls outside its allow-list.
+2. **It also takes over the tools themselves.** DSH 0.3's **Plugins → Subagents → Model selection** is a global live setting. The plugin registers same-named `subagent` / `list_subagent_models` in `agent.ctx` so the per-workspace / per-session rule is applied on top of that global ceiling. The replacements carry the shared `guidance` / `host: independent` fields. Workspace ownership reads DSH 0.4's `Workspace.sessionIds` (a subagent child inherits its creator's Workspace via `parentSession`), and the parent route reads `Agent.model.current()`, both with 0.3 fallbacks. They also follow upstream's default child route and empty-string route-field handling.
 3. The **Client half** is a settings section; every write goes through `configForms` into the plugin's own namespace.
 
 Diagnostics go to `~/.dsh/subagent-model-scope.log`, one line per event with a UTC timestamp. Read it first when something looks wrong.
@@ -99,8 +99,9 @@ Diagnostics go to `~/.dsh/subagent-model-scope.log`, one line per event with a U
 
 - `@deepseek-ai/schemastery` ships with DSH rather than as a dependency of this package. Running `npm test` with a plain Node cannot resolve it, so the plugin exports `Config = undefined`: the settings page cannot read or save config, while the guard and the tool takeover are unaffected. This is a test-environment behaviour; it does not happen inside DSH.
 - A session that is **unarchived** has already had its config cleared at archive time and must be configured again.
-- The Host takeover copies DSH 0.3.0-rc.2's `tool-subagent` rules; re-check those internal contracts after a major DSH change.
+- The Host takeover uses the `tool-subagent` contract shared by DSH 0.3.0-rc.2 and 0.4.0-rc.1; re-check those internal contracts after a major DSH change.
 - The plugin shadows two tools and registers the `tool:subagent` guidance and `tool:subagent:depth` context, so upstream changes to those APIs need a matching update here.
+- On DSH 0.4, multi-level subagent Workspace ownership follows `parentSession` through the live SessionStore. If a restart restores only a grandchild while its intermediate parent is not in the live store, the chain stops and workspace-level limits fall back to the DSH global settings (the full asynchronous lineage query is not wired in yet).
 
 ## License
 

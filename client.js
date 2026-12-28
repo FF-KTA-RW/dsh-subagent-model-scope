@@ -167,6 +167,26 @@ window.__ModuleLoader__.load({
       return left === right
     }
 
+    /**
+     * The Workspace a Session belongs to.
+     *
+     * DSH 0.4 owns membership by `WorkspaceView.sessionIds`; `path` is only this
+     * Workspace's default environment main directory and may be shared by several
+     * Workspaces. Do NOT path-match a 0.4 view: an unowned session created with a
+     * cwd could equal a Workspace.path and would then appear to inherit a scope
+     * the Host never applies. 0.4 views have defaultEnvironmentId; 0.3 views do
+     * not, so only those old snapshots keep the path fallback.
+     */
+    const workspaceOfSession = (workspaces, session) => {
+      if (session === undefined || session === null) return undefined
+      const member = workspaces.find((workspace) =>
+        Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(session.id))
+      if (member !== undefined) return member
+      return workspaces.find((workspace) =>
+        workspace.defaultEnvironmentId === undefined
+        && typeof workspace.path === 'string' && samePath(workspace.path, session.cwd))
+    }
+
     // ---------------------------------------------------------------- styles
 
     const S = {
@@ -345,7 +365,7 @@ window.__ModuleLoader__.load({
         let live = true
         let timer
         let attempts = 0
-        // `remote.models.catalog()` answers with a RemoteResult envelope,
+        // The models service's `catalog()` answers with a RemoteResult envelope,
         // not a bare catalog: a transport or provider failure arrives as
         // `{ ok: false, error }` instead of a rejection.
         const settle = (response) => {
@@ -360,7 +380,7 @@ window.__ModuleLoader__.load({
               return
             }
             setCatalog({ groups: [] })
-            setCatalogError('模型目录服务不可用（remote.models 未挂载）')
+            setCatalogError('模型目录服务不可用（models 服务未挂载）')
             return
           }
           if (response.ok === true) {
@@ -442,18 +462,19 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * Root sessions grouped under the workspace whose path matches their cwd.
+       * Root sessions grouped under the Workspace that accounts their id (0.4's
+       * `sessionIds`; 0.3's cwd path remains the fallback inside workspaceOfSession).
        *
-       * Sessions whose cwd matches no workspace go to `UNGROUPED`, which is only
-       * rendered when it holds something: those sessions are configurable too, so
-       * dropping them would silently remove them from this page.
+       * Sessions owned by no Workspace go to `UNGROUPED`, which is only rendered
+       * when it holds something: those sessions are configurable too, so dropping
+       * them would silently remove them from this page.
        */
       const sessionsByWorkspace = React.useMemo(() => {
         const map = new Map()
         for (const workspace of workspaces) map.set(workspace.workspaceId, [])
         const ungrouped = []
         for (const session of rootSessions) {
-          const owner = workspaces.find((workspace) => samePath(workspace.path, session.cwd))
+          const owner = workspaceOfSession(workspaces, session)
           if (owner === undefined) ungrouped.push(session)
           else map.get(owner.workspaceId).push(session)
         }
@@ -608,7 +629,7 @@ window.__ModuleLoader__.load({
           selection.id,
           selectedSession === undefined
             ? undefined
-            : (workspaces.find((workspace) => samePath(workspace.path, selectedSession.cwd)) ?? {}).workspaceId,
+            : workspaceOfSession(workspaces, selectedSession)?.workspaceId,
         )
         : selection.kind === 'workspace'
           ? resolveLayer(config, undefined, selection.id)
@@ -892,9 +913,13 @@ window.__ModuleLoader__.load({
     // and the display names come from the same catalog the model selector reads.
     // Nothing here can change a selection.
 
-    /** Ask the Host for its model catalog through the 0.3.0 `models` Remote namespace. */
+    /**
+     * Ask the Host for its model catalog. DSH 0.4 names the associated service
+     * key `remote:models`; 0.3 only has `remote.models`, so try the new key first
+     * and keep the dotted service name plus the gateway property as fallbacks.
+     */
     const requestCatalog = (resolve) => {
-      const direct = resolve('remote.models')
+      const direct = resolve('remote:models') ?? resolve('remote.models')
       if (direct !== undefined && typeof direct.catalog === 'function') return direct.catalog()
       const gateway = resolve('remote')
       let models
@@ -1035,9 +1060,9 @@ window.__ModuleLoader__.load({
       }
 
       // The gateway installs one traced service per Remote namespace, keyed
-      // `remote.<namespace>`, so `remote.models` is its own service rather than a
-      // property of the `remote` gateway. `requestCatalog` tries the namespace
-      // service first and falls back to the gateway's own accessor.
+      // `remote:<namespace>` in 0.4 (and `remote.<namespace>` in 0.3), so the
+      // models service is separate from the `remote` gateway. `requestCatalog`
+      // tries the namespace service first and falls back to the gateway accessor.
       const loadCatalog = () => requestCatalog(resolve)
 
       const slots = resolve('slots')
@@ -1119,7 +1144,7 @@ window.__ModuleLoader__.load({
     }
 
     // Only `slots` is a hard dependency: the page must still render on a host
-    // that has not mounted the Remote gateway yet. `remote.models` is looked
+    // that has not mounted the Remote gateway yet. The models service is looked
     // up lazily by service key (see `loadCatalog`) and degrades to a stated
     // reason instead of leaving the bundle pending.
     return { name: NS, inject: ['slots'], apply }

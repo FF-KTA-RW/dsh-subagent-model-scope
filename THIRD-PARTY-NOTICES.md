@@ -11,12 +11,13 @@ software. The notices are reproduced below.
 | File in this package | Derived from | What was reproduced |
 |---|---|---|
 | `inline-helpers.js` | `@deepseek-ai/dsh-tools` | `defineTool`: the schema subset used by the two tool definitions, and argument-validation wording/ordering |
-| `inline-helpers.js` | `@deepseek-ai/dsh-subagent` | `parentAgentOptionsForDelegation`, `delegationDepthOf` |
+| `inline-helpers.js` | `@deepseek-ai/dsh-subagent` | `delegationDepthOf` (the parent selection now calls the public `Agent.model.current()` API) |
 | `takeover.js` | `@deepseek-ai/dsh-tool-subagent` | Tool and parameter descriptions, delegation `guidance` prose, `delegationModelRequest`, `requestedAgentOptions`, `preflightChildLlmRoute`, preset selection, default-route routing |
 
 The copies were compared against the upstream implementations at
-`@deepseek-ai/dsh-*` version `0.3.0-rc.2`. Re-run that comparison after an upstream
-change; the local copies are the ones to update, never the other way round.
+`@deepseek-ai/dsh-*` versions `0.3.0-rc.2` and `0.4.0-rc.1` (the parent-selection
+signature changed in 0.4). Re-run that comparison after an upstream change; the
+local copies are the ones to update, never the other way round.
 
 ## License of the packages listed above
 
